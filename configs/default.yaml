@@ -1,0 +1,120 @@
+# Shared settings. Scripts read this file and let command-line flags override it.
+
+paths:
+  cache: cache          # embeddings, LLM generations and judgments (git-ignored)
+  runs: runs            # TREC-format run files
+  results: results      # metric tables (CSV / JSON)
+
+device: auto            # auto = cuda if available, else cpu. The AMD RX 5600M has no CUDA, so this is cpu.
+
+encoder:
+  model: facebook/contriever   # unsupervised Contriever, as in HyDE
+  max_length: 512
+  batch_size: 32
+  source: prebuilt      # prebuilt = download Pyserini's flat FAISS index of the same model at 512 tokens
+                        #   (cache/prebuilt/); only queries are encoded here. See README "Encoding time".
+                        # encode = embed the corpus on this CPU once (cache/embeddings/; hours for FiQA/TREC-COVID)
+
+bm25:
+  k1: 0.9               # Anserini / Pyserini BEIR defaults
+  b: 0.4
+
+rm3:
+  fb_docs: 10           # Pyserini defaults
+  fb_terms: 10
+  original_query_weight: 0.5
+
+hybrid:
+  rrf_k: 60
+
+vprf:                   # vector pseudo-relevance feedback without an LLM judge
+  k: 5
+
+rocchio:                # starting points; tune once on the dev split
+  alpha: 1.0
+  beta: 0.75
+  gamma: 0.15
+  delta: 0.0
+  neg_mode: ortho       # plain | ortho
+  normalize_components: true
+
+feedback:
+  k: 20                 # documents judged per round (ReDE-RF uses 20)
+  max_rounds: 1         # >1 enables escape mode when nothing relevant is found
+  threshold: 0.5        # P(relevant) cut-off for the hard label
+
+llm:
+  # Hosted LLM API, reached with an API key. The key is read from the environment variable
+  # named by the provider's api_key_env (or from a git-ignored .env file); never put it here.
+  provider: nvidia      # one of the presets under `providers`
+  model: null           # null = the provider's default model below
+  workers: 12           # concurrent requests (the rpm cap below decides the real rate)
+  rpm: null             # cap on requests per minute (set it for free tiers); 429s are also retried
+  max_retries: 8
+  timeout: 120
+  hyde:
+    n: 8
+    temperature: 0.7
+    max_tokens: 512
+    seed: 0
+
+  # Capability flags differ per provider. Check them with:  python scripts/smoke_llm.py --probe
+  #   logprobs: send logprobs/top_logprobs (needed for soft P(relevant); without it judgments are hard 0/1)
+  #   seed / temperature: send these parameters (some models reject them)
+  #   max_tokens_param: max_tokens, or max_completion_tokens for OpenAI's newer models
+  #   price_per_million: $ per million input/output tokens, for the cost study (null = not reported)
+  #   native_n: the API returns n samples from one request (HyDE then needs 1 request per query, not 8)
+  providers:
+    nvidia:             # default: NVIDIA API catalog, free tier (build.nvidia.com); rate limits are per model
+      base_url: https://integrate.api.nvidia.com/v1
+      api_key_env: NVIDIA_API_KEY
+      model: nvidia/nemotron-3.5-lightning-30b-a3b     # main model (30B MoE, 3B active)
+      logprobs: true    # probed Oct 2026: top_logprobs returned
+      native_n: true    # probed: n > 1 returns n choices
+      rpm: 30           # measured: Lightning sustains 30/min (44 of 45 ok); 429s also adapt the rate
+      model_rpm:        # measured Oct 2026: Ultra allowed 15 of 90 requests at 30/min, so about 5/min
+        nvidia/nemotron-3-ultra-550b-a55b: 5           # large model for the size comparison (subset only)
+      extra_body: {chat_template_kwargs: {enable_thinking: false}}   # answer directly (one-token judgments)
+      price_per_million: {input: null, output: null}                 # free tier: tokens are reported, $ is not
+    deepinfra:          # Llama-3.1-8B-Instruct, a judge ReDE-RF also tested, so results compare
+      base_url: https://api.deepinfra.com/v1/openai
+      api_key_env: DEEPINFRA_API_KEY
+      model: meta-llama/Meta-Llama-3.1-8B-Instruct
+      logprobs: true
+      price_per_million: {input: null, output: null}
+    openai:
+      base_url: https://api.openai.com/v1
+      api_key_env: OPENAI_API_KEY
+      model: gpt-6-luna   # cheapest model listed on OpenAI's models page (Oct 2026)
+      logprobs: false     # not documented for this model; turn on if --probe says it works
+      max_tokens_param: max_completion_tokens
+      extra_body: {reasoning_effort: none}
+      price_per_million: {input: 0.10, output: 0.50}   # from the models page, Oct 2026; check before use
+    groq:               # free tier available; rejects logprobs (HTTP 400) and n > 1
+      base_url: https://api.groq.com/openai/v1
+      api_key_env: GROQ_API_KEY
+      model: llama-3.1-8b-instant
+      logprobs: false
+      price_per_million: {input: null, output: null}
+    openrouter:         # one key for many models; logprobs depend on the routed provider
+      base_url: https://openrouter.ai/api/v1
+      api_key_env: OPENROUTER_API_KEY
+      model: meta-llama/llama-3.1-8b-instruct
+      logprobs: false
+      price_per_million: {input: null, output: null}
+    gemini:             # free tier is limited to roughly 10-15 requests per minute
+      base_url: https://generativelanguage.googleapis.com/v1beta/openai/
+      api_key_env: GEMINI_API_KEY
+      model: gemini-2.5-flash
+      logprobs: false
+      rpm: 10
+      price_per_million: {input: null, output: null}
+
+judge:
+  backend: api          # api = the provider above (default) | hf = a local model on CPU, for tests only
+  model: null           # api: null = same model as llm
+  max_doc_words: 100    # api: about the 128 tokens per document that ReDE-RF keeps
+  hf_model: Qwen/Qwen2.5-0.5B-Instruct   # hf: tiny model that runs on CPU
+  max_doc_tokens: 128   # hf
+  batch_size: 8         # hf
+  chat_template_kwargs: {}   # hf, e.g. {enable_thinking: false} for Qwen3

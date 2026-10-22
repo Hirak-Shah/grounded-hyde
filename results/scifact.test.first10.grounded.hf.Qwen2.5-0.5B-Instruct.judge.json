@@ -1,0 +1,85 @@
+{
+  "model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "backend": "hf",
+  "source": "hf",
+  "hard_judgments": false,
+  "k": 20,
+  "threshold": 0.5,
+  "queries": 10,
+  "stuck": 2,
+  "judge_stuck": 10,
+  "usage": [
+    {
+      "stage": "top-k (single round)",
+      "judgments": 200,
+      "cached": 200,
+      "prompt_tokens/q": 4493.3,
+      "latency_s/q": 18.90601591999839,
+      "ms/judgment": 945.3007959999195,
+      "wall_s": 0.24417996406555176,
+      "cost_usd": "-"
+    },
+    {
+      "stage": "escape (extra)",
+      "judgments": 467,
+      "cached": 467,
+      "prompt_tokens/q": 10483.4,
+      "latency_s/q": 45.16839208999882,
+      "ms/judgment": 967.2032567451566,
+      "wall_s": "-",
+      "cost_usd": "-"
+    },
+    {
+      "stage": "total",
+      "judgments": 667,
+      "cached": 667,
+      "prompt_tokens/q": 14976.7,
+      "latency_s/q": 64.0744080099972,
+      "ms/judgment": 960.6358022488337,
+      "wall_s": 1.2023754119873047,
+      "cost_usd": "-"
+    }
+  ],
+  "api": null,
+  "agreement": [
+    {
+      "pairs": "top-k",
+      "n": 200,
+      "tp": 0,
+      "fp": 0,
+      "fn": 9,
+      "tn": 191,
+      "accuracy": 0.955,
+      "precision": null,
+      "recall": 0.0,
+      "fpr": 0.0,
+      "kappa": 0.0
+    },
+    {
+      "pairs": "all judged (incl. escape)",
+      "n": 667,
+      "tp": 0,
+      "fp": 0,
+      "fn": 10,
+      "tn": 657,
+      "accuracy": 0.9850074962518741,
+      "precision": null,
+      "recall": 0.0,
+      "fpr": 0.0,
+      "kappa": 0.0
+    },
+    {
+      "pairs": "top-k of stuck queries",
+      "n": 40,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 40,
+      "accuracy": 1.0,
+      "precision": null,
+      "recall": null,
+      "fpr": 0.0,
+      "kappa": null
+    }
+  ]
+}

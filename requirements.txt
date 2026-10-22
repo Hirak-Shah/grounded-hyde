@@ -1,0 +1,18 @@
+# Install the CPU build of torch first (the AMD RX 5600M has no CUDA; the LLM runs through an API):
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+numpy
+transformers
+bm25s
+PyStemmer
+faiss-cpu
+ir_datasets
+ir_measures
+openai
+diskcache
+scikit-learn
+scipy
+lightgbm
+pyyaml
+pandas
+tqdm
+pytest
