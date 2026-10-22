@@ -31,7 +31,7 @@ from pathlib import Path
 import diskcache
 
 from .config import REPO_ROOT, repo_path, resolve_device
-from .prompts import judge_messages
+from .prompts import judge_batch_messages, judge_messages
 
 
 class MissingAPIKey(RuntimeError):
@@ -160,15 +160,8 @@ class LLMClient:
                         self._ok_since_slowdown = 0
             return resp, time.perf_counter() - start
 
-    def chat(self, messages: list[dict], *, temperature: float = 0.0, max_tokens: int = 512,
-             seed: int | None = None, stop: list[str] | None = None, top_logprobs: int | None = None,
-             n: int = 1) -> dict:
-        """One request. Returns {"text", "texts", "prompt_tokens", "completion_tokens", "latency_s", "top_logprobs"};
-        "texts" holds all n samples (n > 1 needs a provider with native_n).
-
-        `seed` is part of the cache key even when the provider is not sent it, so it also
-        works as the sample index that makes cached HyDE samples reproducible.
-        """
+    def _prepare(self, messages, temperature, max_tokens, seed, stop, top_logprobs, n, all_positions):
+        """(request sent to the API, cache key, whether logprobs are requested)."""
         want_logprobs = bool(top_logprobs) and self.supports_logprobs
         req = {"model": self.model, "messages": messages,
                "temperature": temperature if self.send_temperature else None,
@@ -176,7 +169,30 @@ class LLMClient:
                "seed": seed if self.send_seed else None, "stop": stop, "n": n if n > 1 else None}
         if want_logprobs:
             req.update(logprobs=True, top_logprobs=top_logprobs)
-        key = _key({**req, "base_url": self.base_url, "extra_body": self.extra_body, "seed": seed})
+        key_payload = {**req, "base_url": self.base_url, "extra_body": self.extra_body, "seed": seed}
+        if all_positions:
+            key_payload["all_positions"] = True
+        return req, _key(key_payload), want_logprobs
+
+    def cached(self, messages: list[dict], *, temperature: float = 0.0, max_tokens: int = 512,
+               seed: int | None = None, stop: list[str] | None = None, top_logprobs: int | None = None,
+               n: int = 1, all_positions: bool = False) -> dict | None:
+        """The cached record for this exact request, or None; never calls the API."""
+        _, key, _ = self._prepare(messages, temperature, max_tokens, seed, stop, top_logprobs, n, all_positions)
+        return self.cache.get(key)
+
+    def chat(self, messages: list[dict], *, temperature: float = 0.0, max_tokens: int = 512,
+             seed: int | None = None, stop: list[str] | None = None, top_logprobs: int | None = None,
+             n: int = 1, all_positions: bool = False) -> dict:
+        """One request. Returns {"text", "texts", "prompt_tokens", "completion_tokens", "latency_s", "top_logprobs"};
+        "texts" holds all n samples (n > 1 needs a provider with native_n). "top_logprobs" is for the first
+        output token; with all_positions, "positions" lists {"token", "top"} for every output token.
+
+        `seed` is part of the cache key even when the provider is not sent it, so it also
+        works as the sample index that makes cached HyDE samples reproducible.
+        """
+        req, key, want_logprobs = self._prepare(messages, temperature, max_tokens, seed, stop, top_logprobs, n,
+                                                all_positions)
         record = self.cache.get(key)
         cached = record is not None
         if not cached:
@@ -185,9 +201,12 @@ class LLMClient:
                 params["extra_body"] = self.extra_body
             resp, latency = self._create(params)
             choice = resp.choices[0]
-            first = None
+            first, positions = None, None
             if want_logprobs and choice.logprobs and choice.logprobs.content:
                 first = {t.token: t.logprob for t in choice.logprobs.content[0].top_logprobs}
+                if all_positions:
+                    positions = [{"token": p.token, "top": {t.token: t.logprob for t in p.top_logprobs}}
+                                 for p in choice.logprobs.content]
             texts = [c.message.content or "" for c in resp.choices]
             record = {
                 "text": texts[0],
@@ -196,6 +215,7 @@ class LLMClient:
                 "completion_tokens": getattr(resp.usage, "completion_tokens", 0) or 0,
                 "latency_s": latency,
                 "top_logprobs": first,
+                "positions": positions,
             }
             self.cache.set(key, record)
         with self._lock:
@@ -287,14 +307,64 @@ class APIJudge:
         self.client, self.task, self.max_doc_words = client, task, max_doc_words
         self.usage, self.model_name = client.usage, client.model
 
-    def __call__(self, query: str, passages: list[str]) -> list[float]:
+    def _requests(self, query: str, passages: list[str]) -> list[dict]:
         if self.client.supports_logprobs:
             opts = dict(temperature=0.0, max_tokens=1, top_logprobs=5)
         else:
             opts = dict(temperature=0.0, max_tokens=4)
-        reqs = [dict(messages=judge_messages(self.task, query, truncate_words(p, self.max_doc_words)), **opts)
+        return [dict(messages=judge_messages(self.task, query, truncate_words(p, self.max_doc_words)), **opts)
                 for p in passages]
-        return [_prob_from_logprobs(r["top_logprobs"], r["text"]) for r in self.client.map(reqs)]
+
+    def __call__(self, query: str, passages: list[str]) -> list[float]:
+        return [_prob_from_logprobs(r["top_logprobs"], r["text"])
+                for r in self.client.map(self._requests(query, passages))]
+
+    def from_cache(self, query: str, passages: list[str]) -> list[float] | None:
+        """The judgments if every one is already cached, else None (no API calls)."""
+        records = [self.client.cached(**r) for r in self._requests(query, passages)]
+        if any(r is None for r in records):
+            return None
+        return [_prob_from_logprobs(r["top_logprobs"], r["text"]) for r in records]
+
+
+def _batch_probs(record: dict, n: int) -> list[float] | None:
+    """Per-passage P(relevant) from a batched answer like "1 0 0 1"; None if it does not hold n digits."""
+    if record.get("positions"):
+        digits = [p for p in record["positions"] if p["token"].strip() in ("0", "1")]
+        probs = [_prob_from_logprobs(p["top"], p["token"]) for p in digits]
+    else:
+        probs = [float(d) for d in re.findall(r"[01]", record["text"])]
+    return probs if len(probs) == n else None
+
+
+class APIBatchJudge:
+    """All passages of a query in one request (one digit each), so k judgments cost 1 request, not k.
+
+    Per-passage P(relevant) comes from the logprobs at each digit position, as in APIJudge. If an answer
+    does not contain exactly one digit per passage, that batch falls back to pointwise APIJudge.
+    """
+
+    def __init__(self, client: LLMClient, task: str, max_doc_words: int | None = 100, batch_docs: int = 20):
+        self.client, self.task, self.max_doc_words, self.batch_docs = client, task, max_doc_words, batch_docs
+        self.usage, self.model_name = client.usage, client.model
+        self.pointwise = APIJudge(client, task, max_doc_words)
+        self.fallbacks = 0  # batches that had to be judged pointwise
+
+    def __call__(self, query: str, passages: list[str]) -> list[float]:
+        chunks = [passages[i : i + self.batch_docs] for i in range(0, len(passages), self.batch_docs)]
+        reqs = [dict(messages=judge_batch_messages(self.task, query, [truncate_words(p, self.max_doc_words)
+                                                                     for p in chunk]),
+                     temperature=0.0, max_tokens=2 * len(chunk) + 8,
+                     top_logprobs=5 if self.client.supports_logprobs else None, all_positions=True)
+                for chunk in chunks]
+        out: list[float] = []
+        for chunk, record in zip(chunks, self.client.map(reqs)):
+            probs = _batch_probs(record, len(chunk))
+            if probs is None:
+                self.fallbacks += 1
+                probs = self.pointwise(query, chunk)
+            out.extend(probs)
+        return out
 
 
 class HFJudge:
@@ -368,16 +438,23 @@ class HFJudge:
 
 
 def make_judge(cfg: dict, task: str, backend: str | None = None, model: str | None = None,
-               provider: str | None = None):
+               provider: str | None = None, mode: str | None = None):
     """Text scorer (query, passages) -> P(relevant), with `.usage` and `.model_name`.
 
     backend "api" (default): the configured provider; model: argument > judge.model > the generator's model.
+      mode "pointwise" (one request per passage) or "batch" (all passages of a query in one request).
     backend "hf": a local HF model on CPU (tests with tiny models); model: argument > judge.hf_model.
     """
     jcfg = cfg["judge"]
     backend = backend or jcfg["backend"]
+    mode = mode or jcfg.get("mode", "pointwise")
     if backend == "api":
         client = make_client(cfg, model=model or jcfg.get("model"), provider=provider)
+        if mode == "batch":
+            return APIBatchJudge(client, task, max_doc_words=jcfg.get("max_doc_words"),
+                                 batch_docs=jcfg.get("batch_docs", 20))
+        if mode != "pointwise":
+            raise ValueError(f"judge mode must be 'pointwise' or 'batch', got {mode!r}")
         return APIJudge(client, task, max_doc_words=jcfg.get("max_doc_words"))
     if backend == "hf":
         return HFJudge(model or jcfg["hf_model"], task, resolve_device(cfg.get("device", "auto")),

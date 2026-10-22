@@ -54,6 +54,8 @@ def main() -> None:
     ap.add_argument("--judge-backend", choices=["api", "hf"], default=None, help="default: judge.backend")
     ap.add_argument("--judge-model", default=None, help="default: judge.model (api) or judge.hf_model (hf)")
     ap.add_argument("--provider", default=None, help="API provider preset (default: llm.provider)")
+    ap.add_argument("--judge-mode", choices=["pointwise", "batch"], default=None,
+                    help="API judge: one request per document, or all of a query's documents in one (default: judge.mode)")
     ap.add_argument("--hyde", default=None,
                     help="hypothetical documents from run_hyde.py (*.docs.jsonl; path, or file name in runs/<dataset>/)")
     ap.add_argument("--delta", type=float, default=0.5, help="weight of the hypothetical documents (with --hyde)")
@@ -74,7 +76,7 @@ def main() -> None:
     backend = args.judge_backend or cfg["judge"]["backend"]
     try:
         scorer = make_judge(cfg, DATASETS[args.dataset]["task"], backend=backend, model=args.judge_model,
-                            provider=args.provider)
+                            provider=args.provider, mode=args.judge_mode)
     except MissingAPIKey as e:
         raise SystemExit(f"{e}\nFor a local CPU check without a key, add --judge-backend hf.")
     source = provider_settings(cfg, args.provider)[0] if backend == "api" else "hf"
@@ -83,6 +85,9 @@ def main() -> None:
     model, usage = scorer.model_name, scorer.usage
     # Provider in the name too: the same model can judge differently on another provider (e.g. no logprobs).
     slug = f"{source}." + re.sub(r"[^A-Za-z0-9._-]+", "-", model.split("/")[-1])
+    if backend == "api" and (args.judge_mode or cfg["judge"].get("mode", "pointwise")) == "batch":
+        slug += ".batch"  # batched judgments are a different judge; keep their runs apart
+        threshold = cfg["judge"].get("batch_threshold", threshold)  # calibrated: batch answers are more conservative
 
     setup = setup_dense(args.dataset, args.split, cfg)
     ds, index = setup.dataset, setup.index

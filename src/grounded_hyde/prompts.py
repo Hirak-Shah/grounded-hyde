@@ -98,6 +98,30 @@ def judge_messages(task: str, query: str, passage: str) -> list[dict]:
     ]
 
 
+# Batched judging: all passages of a query in one request (one request instead of k under a rate
+# limit). The answer is one digit per passage, space-separated, so each digit is its own token and
+# its logprobs give a per-passage P(relevant), as in pointwise judging.
+JUDGE_BATCH_TEMPLATE = """A passage is relevant if it {definition}.
+
+Query: {query}
+
+Passages:
+{passages}
+
+Judge each passage on its own: is it relevant to the query? Answer with exactly {n} digits separated by \
+single spaces, one per passage in the order given: 1 for relevant, 0 for not relevant. Write nothing else."""
+
+
+def judge_batch_messages(task: str, query: str, passages: list[str]) -> list[dict]:
+    definition = RELEVANCE_DEFINITIONS.get(task, DEFAULT_RELEVANCE)
+    listing = "\n".join(f"[{i}] {p}" for i, p in enumerate(passages, start=1))
+    return [
+        {"role": "system", "content": JUDGE_SYSTEM},
+        {"role": "user", "content": JUDGE_BATCH_TEMPLATE.format(definition=definition, query=query,
+                                                               passages=listing, n=len(passages))},
+    ]
+
+
 # --- Role 3: writer of near-miss negatives (add-on L3) --------------------------------
 
 NEAR_MISS = """Please write a passage that is on the same topic as the query and uses similar words, \

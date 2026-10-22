@@ -61,7 +61,8 @@ def main() -> None:
         run("trec-covid HyDE (large)", "run_hyde.py", ["--dataset", "trec-covid", "--model", m],
             logs / f"trec-covid.hyde.{s}.log")
         run("trec-covid feedback (large)", "run_grounded.py",
-            ["--dataset", "trec-covid", "--judge-model", m, "--hyde", f"hyde.{s}.n8.s0.test.docs.jsonl"],
+            ["--dataset", "trec-covid", "--judge-model", m, "--judge-mode", "pointwise",
+             "--hyde", f"hyde.{s}.n8.s0.test.docs.jsonl"],
             logs / f"trec-covid.grounded.{s}.log")
         run("scifact HyDE (large)", "run_hyde.py", ["--dataset", "scifact", "--model", m],
             logs / f"scifact.hyde.{s}.log")

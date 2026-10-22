@@ -1,0 +1,101 @@
+{
+  "dataset": "scifact",
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "queries": 36,
+  "agreement": {
+    "documents": 720,
+    "hard_agreement": 0.9111111111111111,
+    "hard_agreement_ranks_1_10": 0.8777777777777778,
+    "hard_agreement_ranks_11_20": 0.9444444444444444,
+    "kappa_point_vs_batch": 0.5338674435542607,
+    "pearson_probabilities": 0.7323848316135497,
+    "relevant_rate_pointwise": 0.1361111111111111,
+    "relevant_rate_batch": 0.075,
+    "batch_threshold_rate_matched": 0.20465616783439827,
+    "hard_agreement_rate_matched": 0.9083333333333333
+  },
+  "vs_qrels": {
+    "pointwise": {
+      "n": 720,
+      "tp": 31,
+      "fp": 67,
+      "fn": 8,
+      "tn": 614,
+      "accuracy": 0.8958333333333334,
+      "precision": 0.3163265306122449,
+      "recall": 0.7948717948717948,
+      "fpr": 0.09838472834067548,
+      "kappa": 0.4065673216405117
+    },
+    "batch": {
+      "n": 720,
+      "tp": 23,
+      "fp": 31,
+      "fn": 16,
+      "tn": 650,
+      "accuracy": 0.9347222222222222,
+      "precision": 0.42592592592592593,
+      "recall": 0.5897435897435898,
+      "fpr": 0.04552129221732746,
+      "kappa": 0.46069994262765346
+    },
+    "batch, t=0.205 (rate-matched)": {
+      "n": 720,
+      "tp": 34,
+      "fp": 64,
+      "fn": 5,
+      "tn": 617,
+      "accuracy": 0.9041666666666667,
+      "precision": 0.3469387755102041,
+      "recall": 0.8717948717948718,
+      "fpr": 0.09397944199706314,
+      "kappa": 0.45404193590927067
+    }
+  },
+  "feedback_ndcg10": [
+    {
+      "method": "hybrid (no feedback)",
+      "nDCG@10": 0.8011716240401571
+    },
+    {
+      "method": "ReDE-RF (mean of positives)",
+      "pointwise": 0.7579677522620816,
+      "batch": 0.7372402341168827,
+      "batch rate-matched": 0.7923915597849991
+    },
+    {
+      "method": "Rocchio \u03b3=0",
+      "pointwise": 0.8049790517103633,
+      "batch": 0.7499735226141679,
+      "batch rate-matched": 0.8249345319088044
+    },
+    {
+      "method": "Rocchio \u03b3=0.15 ortho",
+      "pointwise": 0.8167483017853114,
+      "batch": 0.7496440822340674,
+      "batch rate-matched": 0.8237538243029673
+    },
+    {
+      "method": "Rocchio \u03b3=0.5 plain",
+      "pointwise": 0.8173682861635161,
+      "batch": 0.7502833491903497,
+      "batch rate-matched": 0.8250856393434406
+    }
+  ],
+  "cost": {
+    "pointwise": {
+      "requests": 720,
+      "prompt_tokens": 173926,
+      "completion_tokens": 720,
+      "latency_s_summed": 407.8219666999903
+    },
+    "batch": {
+      "requests": 36,
+      "prompt_tokens": 109685,
+      "completion_tokens": 1440,
+      "wall_clock_s": 0.4575173854827881,
+      "fallbacks_to_pointwise": 0,
+      "rate_limit_hits": 0
+    }
+  }
+}

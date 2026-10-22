@@ -22,7 +22,7 @@ its hypothetical document from judged evidence (L4), and supplies a **routing si
 | Judged-feedback loop with escape mode; oracle and memoizing judges (`feedback/loop.py`, `feedback/judges.py`) | done | unit tests; oracle runs |
 | LLM API client (provider presets, key from env/.env, cache, per-model rate limits with adaptive 429 handling, n samples per request, cost), API and HF judges (`llm.py`) | done | unit tests; live on the NVIDIA API (Nemotron-3.5 Lightning, Nemotron-3 Ultra) |
 | HyDE reproduction (`expansion/hyde.py`, `scripts/run_hyde.py`) | done | SciFact with Nemotron-3.5 Lightning: 69.1 nDCG@10 (paper: 69.1); other datasets in progress |
-| ReDE-RF / Grounded HyDE with an LLM judge, judge accuracy and cost (`scripts/run_grounded.py`, driven by `scripts/run_experiments.py`) | done | live judging on the NVIDIA API; full runs in progress |
+| ReDE-RF / Grounded HyDE with an LLM judge, pointwise or batched (`scripts/run_grounded.py`, driven by `scripts/run_experiments.py`) | done | batched judging validated against pointwise on 36 SciFact queries (`scripts/validate_batch_judge.py`); full runs in progress |
 | L3–L5, router, LTR, demo | to do | |
 
 ## Setup
@@ -94,9 +94,15 @@ a single answer token. The client paces each model at its own `rpm`; an HTTP 429
 slows the rate, and then recovers. HyDE asks for all 8 samples in one request (`native_n`).
 
 `scripts/run_experiments.py` runs everything in order and resumes from the cache after an interruption.
-At these rates, Lightning needs about 45 minutes per HyDE seed over the four datasets, and about
-15 hours to judge their top-20 once. The Ultra subset (`--large`: TREC-COVID end to end, SciFact HyDE)
-has its own limit and runs in parallel. Keep the laptop plugged in and awake.
+The Ultra subset (`--large`: TREC-COVID end to end, SciFact HyDE) has its own limit and runs in parallel.
+Keep the laptop plugged in and awake.
+
+**The limits are not stable.** After about an hour of steady use (around 03:10), Lightning dropped from
+30 to roughly 5 requests/minute; even 17/minute got half 429s, and pausing Ultra did not help. Pointwise
+judging (one request per document, 26.4K requests for the four datasets) then needs days. So the main runs
+use **batched judging** (`judge.mode: batch`): all 20 documents of a query in one request, answered as
+20 space-separated digits, each a separate token whose logprobs give that document's P(relevant). That is
+1,321 requests instead of 26.4K. See "Batched vs pointwise judging" below for the validation.
 
 ### What the API costs
 
@@ -172,6 +178,10 @@ python scripts/run_grounded.py --dataset scifact --limit 10 --judge-backend hf  
 python scripts/run_grounded.py --dataset scifact --limit 10                         # API check on 10 queries
 python scripts/run_grounded.py --dataset scifact
 python scripts/run_grounded.py --dataset scifact --hyde hyde.nemotron-3.5-lightning-30b-a3b.n8.s0.test.docs.jsonl  # + HyDE
+python scripts/run_grounded.py --dataset scifact --judge-mode pointwise            # one request per document (ReDE-RF style)
+
+# Compare batched with pointwise judging on queries already judged pointwise (no new pointwise calls)
+python scripts/validate_batch_judge.py --dataset scifact
 
 # Unit tests
 pytest -q
@@ -207,6 +217,34 @@ Use `--limit N` for a quick check on the first N queries, and `--judge-backend` 
 work and suggests `--judge-backend hf`.
 
 ## Results so far
+
+### Batched vs pointwise judging (validation)
+
+`scripts/validate_batch_judge.py` takes the SciFact queries whose pointwise judgments were already cached
+(36 queries, 720 documents, Nemotron-3.5 Lightning) and judges the same documents in batches:
+
+| | Pointwise (t = 0.5) | Batched (t = 0.5) | Batched (t = 0.2) |
+|---|---|---|---|
+| Requests | 720 | 36 | 36 |
+| Prompt tokens | 174K | 110K | 110K |
+| Documents judged relevant | 13.6% | 7.5% | 13.6% |
+| Precision / recall / κ vs qrels | 0.32 / 0.80 / 0.41 | 0.43 / 0.59 / 0.46 | 0.35 / 0.87 / 0.45 |
+| nDCG@10, ReDE-RF update | 75.8 | 73.7 | 79.2 |
+| nDCG@10, Rocchio γ = 0 | 80.5 | 75.0 | **82.5** |
+| nDCG@10, Rocchio γ = 0.5 plain | 81.7 | 75.0 | **82.5** |
+
+On these queries the hybrid ranking alone scores 80.1.
+
+- **At the usual threshold, batched answers are more conservative:** half as many documents are judged
+  relevant and recall drops. Feedback then gets worse, because queries with no relevant document fall back
+  to the Contriever query vector, which ranks worse than the hybrid list.
+- **Lowering the batch threshold to 0.2** makes batch mark as many documents relevant as pointwise judging
+  does. This calibration uses no qrels. Batch is then at least as good as pointwise on every measure, with
+  20 times fewer requests, so `judge.batch_threshold: 0.2` is fixed from these 36 queries and used everywhere.
+- **Agreement between the two judges is 91%** (κ 0.53), slightly lower in ranks 1–10 (88%) than in ranks
+  11–20 (94%).
+- **Caveat:** 36 queries is a small sample, so treat the differences as indicative.
+- **Size study:** Ultra's TREC-COVID run stays pointwise.
 
 ### LLM runs (in progress)
 
@@ -325,7 +363,8 @@ src/grounded_hyde/
   feedback/judges.py        oracle judge (qrels + noise), text judge adapter, memoizing wrapper
   feedback/loop.py          judge -> (escape) -> update -> search
   expansion/hyde.py         HyDE
-scripts/                    run_baselines.py, oracle_rocchio.py, run_hyde.py, run_grounded.py, run_experiments.py, smoke_llm.py
+scripts/                    run_baselines.py, oracle_rocchio.py, run_hyde.py, run_grounded.py, run_experiments.py,
+                            validate_batch_judge.py, smoke_llm.py
 docs/                       project proposal (original and revised)
 tests/                      unit tests
 ```

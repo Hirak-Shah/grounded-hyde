@@ -100,6 +100,39 @@ def test_hyde_label_cleanup():
     assert clean_passage("**Background**\n## Methods\nRCTs __found__ x") == "Background\nMethods\nRCTs found x"
 
 
+def test_batch_judge_reads_one_probability_per_digit_and_falls_back(tmp_path, monkeypatch):
+    import math
+
+    from grounded_hyde.llm import APIBatchJudge
+
+    client = LLMClient("m", "http://x/v1", cache_dir=tmp_path, supports_logprobs=True)
+    calls = []
+
+    def pos(tok, p1):
+        tops = [SimpleNamespace(token="1", logprob=math.log(p1)), SimpleNamespace(token="0", logprob=math.log(1 - p1))]
+        return SimpleNamespace(token=tok, top_logprobs=tops)
+
+    def create(**req):
+        calls.append(req)
+        if "Passages:" in req["messages"][-1]["content"]:
+            if "[3]" in req["messages"][-1]["content"]:  # 3 passages: answer one digit short -> fallback
+                content, positions = "1 0", [pos("1", 0.9), pos(" ", 0.5), pos("0", 0.2)]
+            else:
+                content, positions = "1 0", [pos("1", 0.9), pos(" ", 0.5), pos("0", 0.2)]
+        else:  # pointwise fallback request
+            content, positions = "1", [pos("1", 0.7)]
+        lp = SimpleNamespace(content=positions)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content), logprobs=lp)],
+                               usage=SimpleNamespace(prompt_tokens=50, completion_tokens=3))
+
+    monkeypatch.setattr(client.client.chat.completions, "create", create)
+    judge = APIBatchJudge(client, "scifact")
+    assert judge("q", ["a", "b"]) == [pytest.approx(0.9), pytest.approx(0.2)]  # spaces are skipped
+    assert len(calls) == 1 and calls[0]["top_logprobs"] == 5
+    assert judge("q2", ["a", "b", "c"]) == [pytest.approx(0.7)] * 3          # wrong digit count -> pointwise
+    assert judge.fallbacks == 1 and len(calls) == 1 + 1 + 3
+
+
 def test_cost_and_word_truncation():
     u = Usage(prompt_tokens=2_000_000, completion_tokens=1_000_000)
     assert u.cost_usd({"input": 0.1, "output": 0.5}) == pytest.approx(0.7)

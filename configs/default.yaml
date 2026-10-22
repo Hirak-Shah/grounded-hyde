@@ -114,6 +114,11 @@ judge:
   backend: api          # api = the provider above (default) | hf = a local model on CPU, for tests only
   model: null           # api: null = same model as llm
   max_doc_words: 100    # api: about the 128 tokens per document that ReDE-RF keeps
+  mode: batch           # api: batch = one request per query (20x fewer requests) | pointwise = one per document (ReDE-RF)
+  batch_docs: 20        # api, batch mode: documents per request
+  batch_threshold: 0.2  # batch mode: P(relevant) cut-off. Batched answers are more conservative; 0.2 gives the
+                        # same relevant rate as pointwise judging at 0.5 (label-free; 36 SciFact queries,
+                        # results/scifact.test.validate_batch.*.md)
   hf_model: Qwen/Qwen2.5-0.5B-Instruct   # hf: tiny model that runs on CPU
   max_doc_tokens: 128   # hf
   batch_size: 8         # hf
