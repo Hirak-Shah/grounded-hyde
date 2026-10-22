@@ -21,7 +21,7 @@ its hypothetical document from judged evidence (L4), and supplies a **routing si
 | Rocchio with normalized components and orthogonal negatives (`feedback/rocchio.py`) | done | unit tests |
 | Judged-feedback loop with escape mode; oracle and memoizing judges (`feedback/loop.py`, `feedback/judges.py`) | done | unit tests; oracle runs |
 | LLM API client (provider presets, key from env/.env, cache, per-model rate limits with adaptive 429 handling, n samples per request, cost), API and HF judges (`llm.py`) | done | unit tests; live on the NVIDIA API (Nemotron-3.5 Lightning, Nemotron-3 Ultra) |
-| HyDE reproduction (`expansion/hyde.py`, `scripts/run_hyde.py`) | done | pilot: 20 SciFact queries with Nemotron-3 Ultra; full runs in progress |
+| HyDE reproduction (`expansion/hyde.py`, `scripts/run_hyde.py`) | done | SciFact with Nemotron-3.5 Lightning: 69.1 nDCG@10 (paper: 69.1); other datasets in progress |
 | ReDE-RF / Grounded HyDE with an LLM judge, judge accuracy and cost (`scripts/run_grounded.py`, driven by `scripts/run_experiments.py`) | done | live judging on the NVIDIA API; full runs in progress |
 | L3–L5, router, LTR, demo | to do | |
 
@@ -207,6 +207,14 @@ Use `--limit N` for a quick check on the first N queries, and `--judge-backend` 
 work and suggests `--judge-backend hf`.
 
 ## Results so far
+
+### LLM runs (in progress)
+
+`scripts/run_experiments.py` is running on the NVIDIA API; this section fills in as runs finish.
+
+| Run | Model | nDCG@10 | Contriever | Paper | Requests, output tokens per query, 429s |
+|---|---|---|---|---|---|
+| HyDE, SciFact, seed 0 | Nemotron-3.5 Lightning | **69.1** | 64.9 | 69.1 (InstructGPT 175B) | 300 requests (8 samples each), 1,434 tokens/query, 0 rate-limit hits, 10 min |
 
 ### Baselines, nDCG@10 × 100 (test split)
 
