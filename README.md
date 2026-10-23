@@ -271,8 +271,8 @@ Significance tests come with the final tables.
 
 What the real judge shows so far:
 
-- **Grounded HyDE beats every baseline on both datasets.** On TREC-COVID it is +8.1 over the hybrid ranking,
-  +9.8 over HyDE and +3.2 over ReDE-RF with the default setting (+10.4, +12.1 and +5.5 at γ = 0.5).
+- **Grounded HyDE beats every baseline on both datasets.** On TREC-COVID it is +8.0 over the hybrid ranking,
+  +9.7 over HyDE and +3.2 over ReDE-RF with the default setting (+10.4, +12.1 and +5.5 at γ = 0.5).
   That is where HyDE fails in the paper and where the LLM knows least.
 - **Negatives help where the oracle said they would.** On TREC-COVID, γ = 0 → 0.5 adds +3.8 with HyDE
   and +3.6 without. On SciFact it is +0.5, the same pattern as in the oracle study.
