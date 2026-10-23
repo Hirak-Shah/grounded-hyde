@@ -161,6 +161,29 @@ def test_rate_limit_pauses_slows_down_and_retries(tmp_path, monkeypatch):
     assert client._interval > 60 / 600  # slowed down after the 429s
 
 
+def test_timeouts_and_connection_errors_are_retried(tmp_path, monkeypatch):
+    from openai import APIConnectionError, APITimeoutError
+
+    from grounded_hyde import llm as llm_mod
+
+    client = LLMClient("m", "http://x/v1", cache_dir=tmp_path)
+    monkeypatch.setattr(llm_mod.time, "sleep", lambda s: None)  # no real backoff waits in the test
+    calls = []
+    ok = fake_create([])
+
+    def create(**req):
+        calls.append(req)
+        if len(calls) == 1:
+            raise APITimeoutError(request=None)
+        if len(calls) == 2:
+            raise APIConnectionError(request=None)
+        return ok(**req)
+
+    monkeypatch.setattr(client.client.chat.completions, "create", create)
+    assert client.chat([{"role": "user", "content": "hi"}])["text"] == "1"
+    assert len(calls) == 3 and client.transient_errors == 2 and client.rate_limit_hits == 0
+
+
 def test_rate_limit_gives_up_after_patience(tmp_path, monkeypatch):
     from openai import RateLimitError
 

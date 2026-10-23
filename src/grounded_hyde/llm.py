@@ -111,6 +111,7 @@ class LLMClient:
         self.cache = diskcache.Cache(str(cache_dir))
         self.usage = Usage()
         self.rate_limit_hits = 0
+        self.transient_errors = 0  # timeouts, dropped connections, 5xx (retried)
         self.rate_limit_patience = rate_limit_patience
         self._lock = threading.Lock()
         self._base_interval = 60.0 / rpm if rpm else 0.0
@@ -128,8 +129,11 @@ class LLMClient:
             time.sleep(start - now)
 
     def _create(self, params: dict):
-        """chat.completions.create with client-side pacing and patient, adaptive handling of HTTP 429."""
-        from openai import RateLimitError
+        """chat.completions.create with client-side pacing and patient, adaptive handling of HTTP 429.
+
+        Timeouts, dropped connections and 5xx errors are retried with the same backoff and patience,
+        but do not slow the rate (they are not a sign of sending too fast)."""
+        from openai import APIConnectionError, InternalServerError, RateLimitError
 
         delay, deadline = 5.0, time.monotonic() + self.rate_limit_patience
         while True:
@@ -137,6 +141,14 @@ class LLMClient:
             start = time.perf_counter()
             try:
                 resp = self.client.chat.completions.create(**params)
+            except (APIConnectionError, InternalServerError):  # APITimeoutError is an APIConnectionError
+                if time.monotonic() > deadline:
+                    raise
+                with self._lock:
+                    self.transient_errors += 1
+                time.sleep(delay)
+                delay = min(delay * 2, 120.0)
+                continue
             except RateLimitError as err:
                 if time.monotonic() > deadline:
                     raise
@@ -252,7 +264,8 @@ class LLMClient:
     def report(self) -> dict:
         """Usage plus provider, model and (when prices are configured) dollar cost."""
         return {"provider_url": self.base_url, "model": self.model, **self.usage.as_dict(),
-                "cost_usd": self.usage.cost_usd(self.price_per_million), "rate_limit_hits": self.rate_limit_hits}
+                "cost_usd": self.usage.cost_usd(self.price_per_million), "rate_limit_hits": self.rate_limit_hits,
+                "transient_errors": self.transient_errors}
 
 
 def provider_settings(cfg: dict, provider: str | None = None) -> tuple[str, dict]:

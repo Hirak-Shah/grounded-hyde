@@ -249,10 +249,51 @@ On these queries the hybrid ranking alone scores 80.1.
 ### LLM runs (in progress)
 
 `scripts/run_experiments.py` is running on the NVIDIA API; this section fills in as runs finish.
+Generator and judge: Nemotron-3.5 Lightning, with batched judging at threshold 0.2. Each judge pass
+covers the hybrid top-20, and "+HyDE" adds the hypothetical documents as the δ term (δ = 0.5).
+Metric: nDCG@10 × 100 on the full test sets.
 
-| Run | Model | nDCG@10 | Contriever | Paper | Requests, output tokens per query, 429s |
-|---|---|---|---|---|---|
-| HyDE, SciFact, seed 0 | Nemotron-3.5 Lightning | **69.1** | 64.9 | 69.1 (InstructGPT 175B) | 300 requests (8 samples each), 1,434 tokens/query, 0 rate-limit hits, 10 min |
+| Method | SciFact (300 q) | TREC-COVID (50 q) |
+|---|---|---|
+| Contriever | 64.9 | 27.3 |
+| Hybrid (BM25 + Contriever, the judged list) | 70.1 | 58.1 |
+| HyDE (8 samples, seed 0) | 69.1 (paper: 69.1) | 56.4 (paper: 59.3; ReDE-RF's reproduction: 56.9) |
+| ReDE-RF update (positives, plain mean; our reimplementation) | 66.9 | 63.0 |
+| Rocchio γ = 0 | 71.2 | 56.5 |
+| Rocchio γ = 0 + HyDE | 73.5 | 64.7 |
+| **Grounded HyDE, default** (γ = 0.15 orthogonal + HyDE) | **73.8** | **66.2** |
+| Grounded HyDE, γ = 0.5 plain + HyDE | 74.0 | **68.5** |
+| Escape mode (3 rounds), γ = 0.15 orthogonal + HyDE | 73.5 | 66.2 |
+| Soft (probability-weighted), γ = 0.15 orthogonal + HyDE | 73.5 | 66.9 |
+
+The γ = 0.5 row is the best of the sweep on the test queries; the default row was fixed in advance.
+Significance tests come with the final tables.
+
+What the real judge shows so far:
+
+- **Grounded HyDE beats every baseline on both datasets.** On TREC-COVID it is +8.1 over the hybrid ranking,
+  +9.8 over HyDE and +3.2 over ReDE-RF with the default setting (+10.4, +12.1 and +5.5 at γ = 0.5).
+  That is where HyDE fails in the paper and where the LLM knows least.
+- **Negatives help where the oracle said they would.** On TREC-COVID, γ = 0 → 0.5 adds +3.8 with HyDE
+  and +3.6 without. On SciFact it is +0.5, the same pattern as in the oracle study.
+- **ReDE-RF's plain mean is below the hybrid ranking on SciFact.** The judge is lenient there (precision
+  0.24, recall 0.88 against the qrels), and the plain mean is fragile to false positives, exactly as the
+  noise study predicted. The query-anchored update stays above the hybrid ranking.
+- **HyDE documents and judged feedback add up:** +2 to +3 on SciFact and +8 on TREC-COVID over feedback alone.
+- **Escape mode does little with this judge.** It calls something relevant in the top-20 for 298 of 300
+  SciFact queries, including the 30 stuck ones (there it has precision 0), so escape rarely triggers.
+- **Agreement with the qrels:** κ 0.33 on SciFact (precision 0.24, recall 0.88) and 0.42 on TREC-COVID
+  (precision 0.72, recall 0.79).
+- **Cost:** one request per query (about 3K prompt tokens on SciFact, 2.2K on TREC-COVID), about 1.6 s each.
+
+| Run | Model | Requests | Notes |
+|---|---|---|---|
+| HyDE, SciFact, seed 0 | Nemotron-3.5 Lightning | 300 (8 samples each) | 1,434 output tokens/query, 0 rate-limit hits, 10 min |
+| Judging, SciFact | Nemotron-3.5 Lightning | 305 (batched) | 80 min at the throttled rate |
+| HyDE + judging, TREC-COVID | Nemotron-3.5 Lightning | 50 + 50 | 12 + 12 min |
+| NFCorpus, FiQA, HyDE seeds 1-2; Ultra on TREC-COVID | | | running |
+
+Full tables: `results/<dataset>.test.grounded.nvidia.nemotron-3.5-lightning-30b-a3b.batch.{md,csv,judge.json}`.
 
 ### Baselines, nDCG@10 × 100 (test split)
 
