@@ -9,6 +9,7 @@ then HyDE seeds 1 and 2 on every dataset.
 TREC-COVID end to end and SciFact HyDE. Rate limits are per model, so run it in parallel.
 
 Each step logs to logs/<dataset>.<step>.<model>.log; a failed step is reported and the rest still run.
+A step whose output already exists is skipped (use --force to rerun it), so a restart picks up where it stopped.
 
     python scripts/run_experiments.py
     python scripts/run_experiments.py --large
@@ -34,7 +35,14 @@ def slug(model: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", model.split("/")[-1])
 
 
-def run(step: str, script: str, args: list[str], log: Path) -> bool:
+FORCE = False
+
+
+def run(step: str, script: str, args: list[str], log: Path, output: Path | None = None) -> bool:
+    """Run one step; skip it if `output` already exists (unless --force)."""
+    if output is not None and output.exists() and not FORCE:
+        print(f"[{time.strftime('%H:%M:%S')}] {step}: already done ({output.name}), skipped", flush=True)
+        return True
     start = time.time()
     print(f"[{time.strftime('%H:%M:%S')}] {step} ...", flush=True)
     with open(log, "w", encoding="utf-8") as f:
@@ -49,36 +57,49 @@ def main() -> None:
     ap.add_argument("--datasets", nargs="+", default=["scifact", "trec-covid", "nfcorpus", "fiqa"])
     ap.add_argument("--large", action="store_true", help="large-model subset instead of the main runs")
     ap.add_argument("--skip-seeds", action="store_true", help="only seed 0")
+    ap.add_argument("--force", action="store_true", help="rerun steps whose output already exists")
     ap.add_argument("--config", default=None)
     args = ap.parse_args()
+    global FORCE
+    FORCE = args.force
     cfg = load_config(args.config)
-    provider = cfg["llm"]["providers"][cfg["llm"]["provider"]]
+    provider_name = cfg["llm"]["provider"]
+    provider = cfg["llm"]["providers"][provider_name]
+    n = cfg["llm"]["hyde"]["n"]
     logs = repo_path("logs")
     logs.mkdir(exist_ok=True)
+
+    def hyde_out(ds: str, s: str, seed: int) -> Path:  # written by run_hyde.py
+        return repo_path(cfg["paths"]["runs"], ds, f"hyde.{s}.n{n}.s{seed}.test.docs.jsonl")
+
+    def feedback_out(ds: str, s: str, batch: bool) -> Path:  # written by run_grounded.py
+        return repo_path(cfg["paths"]["results"], f"{ds}.test.grounded.{provider_name}.{s}{'.batch' if batch else ''}.md")
 
     if args.large:
         m, s = LARGE, slug(LARGE)
         run("trec-covid HyDE (large)", "run_hyde.py", ["--dataset", "trec-covid", "--model", m],
-            logs / f"trec-covid.hyde.{s}.log")
+            logs / f"trec-covid.hyde.{s}.log", hyde_out("trec-covid", s, 0))
         run("trec-covid feedback (large)", "run_grounded.py",
             ["--dataset", "trec-covid", "--judge-model", m, "--judge-mode", "pointwise",
-             "--hyde", f"hyde.{s}.n8.s0.test.docs.jsonl"],
-            logs / f"trec-covid.grounded.{s}.log")
+             "--hyde", hyde_out("trec-covid", s, 0).name],
+            logs / f"trec-covid.grounded.{s}.log", feedback_out("trec-covid", s, batch=False))
         run("scifact HyDE (large)", "run_hyde.py", ["--dataset", "scifact", "--model", m],
-            logs / f"scifact.hyde.{s}.log")
+            logs / f"scifact.hyde.{s}.log", hyde_out("scifact", s, 0))
         return
 
     m = cfg["llm"].get("model") or provider["model"]
     s = slug(m)
+    batch = cfg["judge"].get("mode", "pointwise") == "batch"
     for ds in args.datasets:
-        if run(f"{ds} HyDE seed 0", "run_hyde.py", ["--dataset", ds, "--seed", "0"], logs / f"{ds}.hyde.s0.{s}.log"):
-            run(f"{ds} feedback", "run_grounded.py", ["--dataset", ds, "--hyde", f"hyde.{s}.n8.s0.test.docs.jsonl"],
-                logs / f"{ds}.grounded.{s}.log")
+        if run(f"{ds} HyDE seed 0", "run_hyde.py", ["--dataset", ds, "--seed", "0"], logs / f"{ds}.hyde.s0.{s}.log",
+               hyde_out(ds, s, 0)):
+            run(f"{ds} feedback", "run_grounded.py", ["--dataset", ds, "--hyde", hyde_out(ds, s, 0).name],
+                logs / f"{ds}.grounded.{s}.log", feedback_out(ds, s, batch))
     if not args.skip_seeds:
         for seed in (1, 2):
             for ds in args.datasets:
                 run(f"{ds} HyDE seed {seed}", "run_hyde.py", ["--dataset", ds, "--seed", str(seed)],
-                    logs / f"{ds}.hyde.s{seed}.{s}.log")
+                    logs / f"{ds}.hyde.s{seed}.{s}.log", hyde_out(ds, s, seed))
 
 
 if __name__ == "__main__":
