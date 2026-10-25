@@ -275,8 +275,8 @@ What the real judge shows so far:
 - **NFCorpus:** HyDE alone hurts badly (25.6 vs 34.5 for the hybrid ranking), as in ReDE-RF's reproduction.
   Yet adding the same hypothetical documents to judged feedback still helps (+1.2), because the real
   judged documents anchor them. The default is +1.6 over the hybrid ranking, +10.5 over HyDE and +3.3 over ReDE-RF.
-- **Ultra 550B does not beat Lightning 30B at writing HyDE documents** (67.8 vs 69.1 on SciFact); the
-  model-size comparison continues with Ultra as the judge on TREC-COVID.
+- **Ultra 550B does not beat Lightning 30B at writing HyDE documents** (67.8 vs 69.1 on SciFact). See the
+  model-size comparison below.
 - **Grounded HyDE beats every baseline on SciFact and TREC-COVID.** On TREC-COVID it is +8.0 over the hybrid ranking,
   +9.7 over HyDE and +3.2 over ReDE-RF with the default setting (+10.4, +12.1 and +5.5 at γ = 0.5).
   That is where HyDE fails in the paper and where the LLM knows least.
@@ -292,6 +292,27 @@ What the real judge shows so far:
   (precision 0.72, recall 0.79), and 0.29 on NFCorpus (precision 0.35, recall 0.70).
 - **Cost:** one request per query (about 3K prompt tokens on SciFact, 2.2K on TREC-COVID), about 1.6 s each.
 
+**Model size, TREC-COVID** (nDCG@10). Each column uses that model as both generator and judge.
+Lightning is judged in batches (threshold 0.2), Ultra pointwise (threshold 0.5), so judging mode is confounded
+with model size here.
+
+| Method | Nemotron-3.5 Lightning (30B, 3B active) | Nemotron-3 Ultra (550B, 55B active) |
+|---|---|---|
+| HyDE alone | 56.4 | 49.6 |
+| ReDE-RF update | 63.0 | 67.9 |
+| Rocchio γ = 0 + HyDE | 64.7 | 69.2 |
+| **Grounded HyDE, default** (γ = 0.15 orthogonal + HyDE) | 66.2 | **70.7** |
+| Grounded HyDE, γ = 0.5 plain + HyDE | 68.5 | **73.8** |
+| Judge vs qrels: precision / recall / κ | 0.72 / 0.79 / 0.42 | 0.84 / 0.84 / **0.65** |
+
+- **The bigger model is a much better judge** (κ 0.65 vs 0.42), and every feedback method gains 4–5 points.
+  Yet it is a *worse* HyDE writer (49.6 vs 56.4).
+- **For Grounded HyDE, the judge matters more than the generator:** the LLM's value lies in reading real
+  documents, not in imagining them. That is the project's core claim.
+- **With Ultra, negatives help even more:** γ = 0 → 0.5 adds +4.6 (with HyDE) and +5.1 (without).
+- **Ultra's judging cost:** 1,000 pointwise requests at about 5/minute, 3.5 hours. With batched judging it
+  would have been 50 requests.
+
 | Run | Model | Requests | Notes |
 |---|---|---|---|
 | HyDE, SciFact, seed 0 | Nemotron-3.5 Lightning | 300 (8 samples each) | 1,434 output tokens/query, 0 rate-limit hits, 10 min |
@@ -299,7 +320,9 @@ What the real judge shows so far:
 | HyDE + judging, TREC-COVID | Nemotron-3.5 Lightning | 50 + 50 | 12 + 12 min |
 | HyDE + judging, NFCorpus | Nemotron-3.5 Lightning | 323 + 327 | 92 min (throttled) + 26 min |
 | HyDE, SciFact | Nemotron-3 Ultra | 300 | 56 min, 1,669 output tokens/query |
-| FiQA, HyDE seeds 1-2; Ultra judging on TREC-COVID | | | running |
+| HyDE + pointwise judging, TREC-COVID | Nemotron-3 Ultra | 50 + 1,000 | 4 min + 3.5 h |
+| HyDE, FiQA | Nemotron-3.5 Lightning | 648 | 48 min; 26.6 nDCG@10 (paper: 27.3, Contriever: 24.5) |
+| FiQA judging; HyDE seeds 1-2 | | | running |
 
 Full tables: `results/<dataset>.test.grounded.nvidia.nemotron-3.5-lightning-30b-a3b.batch.{md,csv,judge.json}`.
 

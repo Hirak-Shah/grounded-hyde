@@ -1,0 +1,96 @@
+{
+  "model": "nvidia/nemotron-3-ultra-550b-a55b",
+  "backend": "api",
+  "source": "nvidia",
+  "hard_judgments": false,
+  "k": 20,
+  "threshold": 0.5,
+  "queries": 50,
+  "stuck": 0,
+  "judge_stuck": 0,
+  "usage": [
+    {
+      "stage": "top-k (single round)",
+      "judgments": 1000,
+      "cached": 302,
+      "prompt_tokens/q": 3899.8,
+      "latency_s/q": 48.63836131999,
+      "ms/judgment": 2431.9180659995,
+      "wall_s": 12408.966410636902,
+      "cost_usd": "-"
+    },
+    {
+      "stage": "escape (extra)",
+      "judgments": 0,
+      "cached": 0,
+      "prompt_tokens/q": 0.0,
+      "latency_s/q": 0.0,
+      "ms/judgment": 0.0,
+      "wall_s": "-",
+      "cost_usd": "-"
+    },
+    {
+      "stage": "total",
+      "judgments": 1000,
+      "cached": 302,
+      "prompt_tokens/q": 3899.8,
+      "latency_s/q": 48.63836131999,
+      "ms/judgment": 2431.9180659995,
+      "wall_s": 12437.042022228241,
+      "cost_usd": "-"
+    }
+  ],
+  "api": {
+    "provider_url": "https://integrate.api.nvidia.com/v1",
+    "model": "nvidia/nemotron-3-ultra-550b-a55b",
+    "calls": 1000,
+    "cached_calls": 302,
+    "prompt_tokens": 194990,
+    "completion_tokens": 1000,
+    "latency_s": 2431.9180659995,
+    "cost_usd": null,
+    "rate_limit_hits": 33,
+    "transient_errors": 0
+  },
+  "agreement": [
+    {
+      "pairs": "top-k",
+      "n": 1000,
+      "tp": 465,
+      "fp": 89,
+      "fn": 86,
+      "tn": 360,
+      "accuracy": 0.825,
+      "precision": 0.8393501805054152,
+      "recall": 0.8439201451905626,
+      "fpr": 0.19821826280623608,
+      "kappa": 0.6461014536130008
+    },
+    {
+      "pairs": "all judged (incl. escape)",
+      "n": 1000,
+      "tp": 465,
+      "fp": 89,
+      "fn": 86,
+      "tn": 360,
+      "accuracy": 0.825,
+      "precision": 0.8393501805054152,
+      "recall": 0.8439201451905626,
+      "fpr": 0.19821826280623608,
+      "kappa": 0.6461014536130008
+    },
+    {
+      "pairs": "top-k of stuck queries",
+      "n": 0,
+      "tp": 0,
+      "fp": 0,
+      "fn": 0,
+      "tn": 0,
+      "accuracy": null,
+      "precision": null,
+      "recall": null,
+      "fpr": null,
+      "kappa": null
+    }
+  ]
+}
