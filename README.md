@@ -21,8 +21,8 @@ its hypothetical document from judged evidence (L4), and supplies a **routing si
 | Rocchio with normalized components and orthogonal negatives (`feedback/rocchio.py`) | done | unit tests |
 | Judged-feedback loop with escape mode; oracle and memoizing judges (`feedback/loop.py`, `feedback/judges.py`) | done | unit tests; oracle runs |
 | LLM API client (provider presets, key from env/.env, cache, per-model rate limits with adaptive 429 handling, n samples per request, cost), API and HF judges (`llm.py`) | done | unit tests; live on the NVIDIA API (Nemotron-3.5 Lightning, Nemotron-3 Ultra) |
-| HyDE reproduction (`expansion/hyde.py`, `scripts/run_hyde.py`) | done | SciFact with Nemotron-3.5 Lightning: 69.1 nDCG@10 (paper: 69.1); other datasets in progress |
-| ReDE-RF / Grounded HyDE with an LLM judge, pointwise or batched (`scripts/run_grounded.py`, driven by `scripts/run_experiments.py`) | done | batched judging validated against pointwise on 36 SciFact queries (`scripts/validate_batch_judge.py`); full runs in progress |
+| HyDE reproduction (`expansion/hyde.py`, `scripts/run_hyde.py`) | done | all four datasets, 3 seeds each (Nemotron-3.5 Lightning); SciFact 69.1 nDCG@10 = paper |
+| ReDE-RF / Grounded HyDE with an LLM judge, pointwise or batched (`scripts/run_grounded.py`, driven by `scripts/run_experiments.py`) | done | all four datasets (Lightning, batched); TREC-COVID with Ultra (pointwise); significance tests (`scripts/significance.py`) |
 | L3–L5, router, LTR, demo | to do | |
 
 ## Setup
@@ -183,6 +183,9 @@ python scripts/run_grounded.py --dataset scifact --judge-mode pointwise         
 # Compare batched with pointwise judging on queries already judged pointwise (no new pointwise calls)
 python scripts/validate_batch_judge.py --dataset scifact
 
+# Significance tests and HyDE seed spread for the final runs (writes results/significance.md)
+python scripts/significance.py
+
 # Unit tests
 pytest -q
 ```
@@ -246,85 +249,99 @@ On these queries the hybrid ranking alone scores 80.1.
 - **Caveat:** 36 queries is a small sample, so treat the differences as indicative.
 - **Size study:** Ultra's TREC-COVID run stays pointwise.
 
-### LLM runs (in progress)
+### LLM results
 
-`scripts/run_experiments.py` is running on the NVIDIA API; this section fills in as runs finish.
-Generator and judge: Nemotron-3.5 Lightning, with batched judging at threshold 0.2. Each judge pass
-covers the hybrid top-20, and "+HyDE" adds the hypothetical documents as the δ term (δ = 0.5).
-Metric: nDCG@10 × 100 on the full test sets.
+Generator and judge: Nemotron-3.5 Lightning (NVIDIA free API), with batched judging at threshold 0.2. Each
+judge pass covers the top-20 of the hybrid ranking, and "+ HyDE" adds the hypothetical documents as the
+δ term (δ = 0.5). Metric: nDCG@10 × 100 on the full test sets. HyDE is the mean of 3 seeds; feedback uses
+the seed-0 HyDE documents.
 
-| Method | SciFact (300 q) | TREC-COVID (50 q) | NFCorpus (323 q) |
+| Method | SciFact (300 q) | TREC-COVID (50 q) | NFCorpus (323 q) | FiQA (648 q) | All (1,321 q, pooled) |
+|---|---|---|---|---|---|
+| Contriever | 64.9 | 27.3 | 31.7 | 24.5 | |
+| Hybrid (BM25 + Contriever, the judged list) | 70.1 | 58.1 | 34.5 | 29.3 | 40.9 |
+| HyDE, mean ± std of 3 seeds | 69.1 ± 0.5 | 56.0 ± 0.6 | 25.8 ± 0.1 | 26.7 ± 0.2 | 37.1 (seed 0) |
+| HyDE, paper (InstructGPT 175B) | 69.1 | 59.3 | — | 27.3 | |
+| ReDE-RF update (positives, plain mean; our reimplementation) | 66.9 | 63.0 | 32.8 | 18.8 | 34.8 |
+| Rocchio γ = 0 + HyDE | 73.5 | 64.7 | 36.0 | 28.8 | |
+| **Grounded HyDE, default** (γ = 0.15 orthogonal + HyDE) | **73.8** | **66.2** | **36.1** | 29.0 | **42.3** |
+| Grounded HyDE, γ = 0.5 plain + HyDE | 74.0 | **68.5** | 36.3 | **30.2** | **43.1** |
+| Soft (probability-weighted), γ = 0.15 orthogonal + HyDE | 73.5 | 66.9 | 35.8 | 30.3 | |
+| Escape mode (3 rounds), γ = 0.15 orthogonal + HyDE | 73.5 | 66.2 | 36.1 | 29.0 | |
+| **With Nemotron-3 Ultra 550B** (pointwise judge): Grounded HyDE default / γ = 0.5 | | 70.7 / **73.8** | | | |
+
+The default row was fixed in advance; the γ = 0.5 row is the best of the γ sweep on the test queries.
+
+**Significance** (`results/significance.md`): paired t-test and Wilcoxon on per-query nDCG@10, Holm-corrected
+over all 34 comparisons.
+
+- **Pooled over all 1,321 queries,** the default beats the hybrid ranking (+1.4, p < 0.05), HyDE (+5.2,
+  p < 0.01) and ReDE-RF (+7.5, p < 0.01). γ = 0.5 beats the hybrid ranking by +2.2 (p < 0.01).
+- **SciFact:** significant against all three.
+- **NFCorpus:** significant against HyDE and ReDE-RF, but not against the hybrid ranking.
+- **FiQA:** significant against ReDE-RF (and γ = 0.5 against HyDE); level with the hybrid ranking.
+- **TREC-COVID:** with only 50 queries, Lightning's gains (+8 over the hybrid ranking) miss significance
+  after correction, except γ = 0.5 vs the hybrid ranking. Ultra's default is significant against both the
+  hybrid ranking and Lightning's ReDE-RF.
+
+**What the LLM runs show:**
+
+1. **HyDE reproduces with a free 30B model:** 69.1 on SciFact exactly as in the paper, and 26.7 vs 27.3 on
+   FiQA. It is below the paper on TREC-COVID (56.0 vs 59.3, close to ReDE-RF's 56.9). On NFCorpus, HyDE is far
+   below even Contriever (25.8 vs 31.7).
+2. **Grounding HyDE in judged real documents fixes it.** Over HyDE alone (seed 0): +4.8 (SciFact), +9.7
+   (TREC-COVID), +10.5 (NFCorpus) and +2.5 (FiQA) with the default.
+3. **Negatives help where there are many relevant documents per query, as the oracle study predicted.**
+   γ = 0 → 0.5 adds +3.8 on TREC-COVID (+4.6 with the Ultra judge) and only +0.4 to +1.4 elsewhere.
+4. **The query-anchored update is the robust one.** On FiQA the LLM judge is nearly useless: it calls 68%
+   of the top-20 relevant, with precision 0.07 and κ 0.03 against the qrels. ReDE-RF's plain mean then
+   collapses to 18.8, 10.4 below the hybrid ranking; it is also below the hybrid ranking on SciFact and
+   NFCorpus. Grounded HyDE stays level with the hybrid ranking on FiQA (29.0, or 30.2 at γ = 0.5) and is
+   above it everywhere else. This is the oracle noise study's prediction played out with a real judge.
+5. **The judge matters more than the generator.** Ultra 550B writes worse HyDE documents than Lightning
+   (49.6 vs 56.4 on TREC-COVID, 67.8 vs 69.1 on SciFact). As a judge it agrees far better with the qrels
+   (κ 0.65 vs 0.42), and every feedback method gains 4.5–5.3 points with it.
+6. **Escape mode does little with these judges:** they rarely find nothing relevant (2 of 300 SciFact queries).
+7. **Batched judging works:** after its threshold is calibrated, it matches or beats pointwise judging
+   with 20× fewer requests.
+
+**Judge agreement with the qrels** (Lightning, batched, threshold 0.2):
+
+| Dataset | Precision | Recall | κ |
 |---|---|---|---|
-| Contriever | 64.9 | 27.3 | 31.7 |
-| Hybrid (BM25 + Contriever, the judged list) | 70.1 | 58.1 | 34.5 |
-| HyDE (8 samples, seed 0) | 69.1 (paper: 69.1) | 56.4 (paper: 59.3; ReDE-RF's reproduction: 56.9) | 25.6 (ReDE-RF's reproduction: 27.7) |
-| HyDE with Nemotron-3 Ultra 550B | 67.8 | | |
-| ReDE-RF update (positives, plain mean; our reimplementation) | 66.9 | 63.0 | 32.8 |
-| Rocchio γ = 0 | 71.2 | 56.5 | 34.8 |
-| Rocchio γ = 0 + HyDE | 73.5 | 64.7 | 36.0 |
-| **Grounded HyDE, default** (γ = 0.15 orthogonal + HyDE) | **73.8** | **66.2** | **36.1** |
-| Grounded HyDE, γ = 0.5 plain + HyDE | 74.0 | **68.5** | 36.3 |
-| Escape mode (3 rounds), γ = 0.15 orthogonal + HyDE | 73.5 | 66.2 | 36.1 |
-| Soft (probability-weighted), γ = 0.15 orthogonal + HyDE | 73.5 | 66.9 | 35.8 |
+| SciFact | 0.24 | 0.88 | 0.33 |
+| TREC-COVID | 0.72 | 0.79 | 0.42 |
+| NFCorpus | 0.35 | 0.70 | 0.29 |
+| FiQA | 0.07 | 0.90 | 0.03 |
 
-The γ = 0.5 row is the best of the sweep on the test queries; the default row was fixed in advance.
-Significance tests come with the final tables.
+The threshold was calibrated on SciFact. On FiQA it is far too lenient: financial "relevance" is loose,
+and the qrels hold only about 2.6 relevant answers per question. A per-dataset, label-free calibration
+(matching a target relevant rate) is the obvious next fix.
 
-What the real judge shows so far:
-
-- **NFCorpus:** HyDE alone hurts badly (25.6 vs 34.5 for the hybrid ranking), as in ReDE-RF's reproduction.
-  Yet adding the same hypothetical documents to judged feedback still helps (+1.2), because the real
-  judged documents anchor them. The default is +1.6 over the hybrid ranking, +10.5 over HyDE and +3.3 over ReDE-RF.
-- **Ultra 550B does not beat Lightning 30B at writing HyDE documents** (67.8 vs 69.1 on SciFact). See the
-  model-size comparison below.
-- **Grounded HyDE beats every baseline on SciFact and TREC-COVID.** On TREC-COVID it is +8.0 over the hybrid ranking,
-  +9.7 over HyDE and +3.2 over ReDE-RF with the default setting (+10.4, +12.1 and +5.5 at γ = 0.5).
-  That is where HyDE fails in the paper and where the LLM knows least.
-- **Negatives help where the oracle said they would.** On TREC-COVID, γ = 0 → 0.5 adds +3.8 with HyDE
-  and +3.6 without. On SciFact it is +0.5, the same pattern as in the oracle study.
-- **ReDE-RF's plain mean is below the hybrid ranking on SciFact.** The judge is lenient there (precision
-  0.24, recall 0.88 against the qrels), and the plain mean is fragile to false positives, exactly as the
-  noise study predicted. The query-anchored update stays above the hybrid ranking.
-- **HyDE documents and judged feedback add up:** +2 to +3 on SciFact and +8 on TREC-COVID over feedback alone.
-- **Escape mode does little with this judge.** It calls something relevant in the top-20 for 298 of 300
-  SciFact queries, including the 30 stuck ones (there it has precision 0), so escape rarely triggers.
-- **Agreement with the qrels:** κ 0.33 on SciFact (precision 0.24, recall 0.88), 0.42 on TREC-COVID
-  (precision 0.72, recall 0.79), and 0.29 on NFCorpus (precision 0.35, recall 0.70).
-- **Cost:** one request per query (about 3K prompt tokens on SciFact, 2.2K on TREC-COVID), about 1.6 s each.
-
-**Model size, TREC-COVID** (nDCG@10). Each column uses that model as both generator and judge.
-Lightning is judged in batches (threshold 0.2), Ultra pointwise (threshold 0.5), so judging mode is confounded
-with model size here.
+**Model size, TREC-COVID** (each column uses that model as generator and judge; Lightning judges in batches
+at threshold 0.2, Ultra pointwise at 0.5, so judging mode is confounded with size):
 
 | Method | Nemotron-3.5 Lightning (30B, 3B active) | Nemotron-3 Ultra (550B, 55B active) |
 |---|---|---|
 | HyDE alone | 56.4 | 49.6 |
 | ReDE-RF update | 63.0 | 67.9 |
 | Rocchio γ = 0 + HyDE | 64.7 | 69.2 |
-| **Grounded HyDE, default** (γ = 0.15 orthogonal + HyDE) | 66.2 | **70.7** |
+| **Grounded HyDE, default** | 66.2 | **70.7** |
 | Grounded HyDE, γ = 0.5 plain + HyDE | 68.5 | **73.8** |
 | Judge vs qrels: precision / recall / κ | 0.72 / 0.79 / 0.42 | 0.84 / 0.84 / **0.65** |
 
-- **The bigger model is a much better judge** (κ 0.65 vs 0.42), and every feedback method gains 4–5 points.
-  Yet it is a *worse* HyDE writer (49.6 vs 56.4).
-- **For Grounded HyDE, the judge matters more than the generator:** the LLM's value lies in reading real
-  documents, not in imagining them. That is the project's core claim.
-- **With Ultra, negatives help even more:** γ = 0 → 0.5 adds +4.6 (with HyDE) and +5.1 (without).
-- **Ultra's judging cost:** 1,000 pointwise requests at about 5/minute, 3.5 hours. With batched judging it
-  would have been 50 requests.
+**What it cost** (NVIDIA free tier, so $0; requests and time):
 
-| Run | Model | Requests | Notes |
+| Run | Model | Requests | Time |
 |---|---|---|---|
-| HyDE, SciFact, seed 0 | Nemotron-3.5 Lightning | 300 (8 samples each) | 1,434 output tokens/query, 0 rate-limit hits, 10 min |
-| Judging, SciFact | Nemotron-3.5 Lightning | 305 (batched) | 80 min at the throttled rate |
-| HyDE + judging, TREC-COVID | Nemotron-3.5 Lightning | 50 + 50 | 12 + 12 min |
-| HyDE + judging, NFCorpus | Nemotron-3.5 Lightning | 323 + 327 | 92 min (throttled) + 26 min |
-| HyDE, SciFact | Nemotron-3 Ultra | 300 | 56 min, 1,669 output tokens/query |
-| HyDE + pointwise judging, TREC-COVID | Nemotron-3 Ultra | 50 + 1,000 | 4 min + 3.5 h |
-| HyDE, FiQA | Nemotron-3.5 Lightning | 648 | 48 min; 26.6 nDCG@10 (paper: 27.3, Contriever: 24.5) |
-| FiQA judging; HyDE seeds 1-2 | | | running |
+| HyDE, 4 datasets × 3 seeds | Lightning | 3,963 (8 samples each) | about 13 h (rate-limited) |
+| Judging, 4 datasets (batched; 15 FiQA batches fell back to pointwise) | Lightning | 1,630 | about 6 h |
+| HyDE (SciFact, TREC-COVID) + pointwise judging (TREC-COVID) | Ultra | 350 + 1,000 | about 6 h |
 
-Full tables: `results/<dataset>.test.grounded.nvidia.nemotron-3.5-lightning-30b-a3b.batch.{md,csv,judge.json}`.
+Pointwise judging of the four datasets would have taken 26,420 requests: about 15 hours at 30/min, and
+days at the throttled 5/min.
+
+Full tables: `results/<dataset>.test.grounded.nvidia.<model>[.batch].{md,csv,judge.json}` and `results/significance.md`.
 
 ### Baselines, nDCG@10 × 100 (test split)
 
@@ -436,7 +453,7 @@ src/grounded_hyde/
   feedback/loop.py          judge -> (escape) -> update -> search
   expansion/hyde.py         HyDE
 scripts/                    run_baselines.py, oracle_rocchio.py, run_hyde.py, run_grounded.py, run_experiments.py,
-                            validate_batch_judge.py, smoke_llm.py
+                            validate_batch_judge.py, significance.py, smoke_llm.py
 docs/                       project proposal (original and revised)
 tests/                      unit tests
 ```

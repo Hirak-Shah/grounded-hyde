@@ -1,0 +1,96 @@
+{
+  "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "backend": "api",
+  "source": "nvidia",
+  "hard_judgments": false,
+  "k": 20,
+  "threshold": 0.2,
+  "queries": 648,
+  "stuck": 210,
+  "judge_stuck": 0,
+  "usage": [
+    {
+      "stage": "top-k (single round)",
+      "judgments": 948,
+      "cached": 0,
+      "prompt_tokens/q": 2633.9845679012346,
+      "latency_s/q": 2.810863805709681,
+      "ms/judgment": 1921.3499431433265,
+      "wall_s": 13452.484153032303,
+      "cost_usd": "-"
+    },
+    {
+      "stage": "escape (extra)",
+      "judgments": 0,
+      "cached": 0,
+      "prompt_tokens/q": 0.0,
+      "latency_s/q": 0.0,
+      "ms/judgment": 0.0,
+      "wall_s": "-",
+      "cost_usd": "-"
+    },
+    {
+      "stage": "total",
+      "judgments": 948,
+      "cached": 0,
+      "prompt_tokens/q": 2633.9845679012346,
+      "latency_s/q": 2.810863805709681,
+      "ms/judgment": 1921.3499431433265,
+      "wall_s": 13607.224878072739,
+      "cost_usd": "-"
+    }
+  ],
+  "api": {
+    "provider_url": "https://integrate.api.nvidia.com/v1",
+    "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "calls": 948,
+    "cached_calls": 0,
+    "prompt_tokens": 1706822,
+    "completion_tokens": 26190,
+    "latency_s": 1821.4397460998734,
+    "cost_usd": null,
+    "rate_limit_hits": 584,
+    "transient_errors": 0
+  },
+  "agreement": [
+    {
+      "pairs": "top-k",
+      "n": 12960,
+      "tp": 619,
+      "fp": 8232,
+      "fn": 69,
+      "tn": 4040,
+      "accuracy": 0.3594907407407407,
+      "precision": 0.06993560049711897,
+      "recall": 0.8997093023255814,
+      "fpr": 0.6707953063885267,
+      "kappa": 0.03468485101510277
+    },
+    {
+      "pairs": "all judged (incl. escape)",
+      "n": 12960,
+      "tp": 619,
+      "fp": 8232,
+      "fn": 69,
+      "tn": 4040,
+      "accuracy": 0.3594907407407407,
+      "precision": 0.06993560049711897,
+      "recall": 0.8997093023255814,
+      "fpr": 0.6707953063885267,
+      "kappa": 0.03468485101510277
+    },
+    {
+      "pairs": "top-k of stuck queries",
+      "n": 4200,
+      "tp": 0,
+      "fp": 2935,
+      "fn": 0,
+      "tn": 1265,
+      "accuracy": 0.3011904761904762,
+      "precision": 0.0,
+      "recall": null,
+      "fpr": 0.6988095238095238,
+      "kappa": 0.0
+    }
+  ]
+}
