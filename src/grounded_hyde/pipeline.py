@@ -19,8 +19,9 @@ class DenseSetup:
     q_vecs: dict[str, np.ndarray]
 
 
-def setup_dense(name: str, split: str, cfg: dict) -> DenseSetup:
-    ds = load_dataset(name, split)
+def setup_dense(name: str, split: str, cfg: dict, dataset: Dataset | None = None) -> DenseSetup:
+    """dataset: an already loaded Dataset for (name, split), so the corpus is not read twice."""
+    ds = dataset if dataset is not None else load_dataset(name, split)
     enc_cfg = cfg["encoder"]
     encoder = ContrieverEncoder(enc_cfg["model"], resolve_device(cfg.get("device", "auto")),
                                 enc_cfg["max_length"], enc_cfg["batch_size"])

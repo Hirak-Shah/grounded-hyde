@@ -25,6 +25,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -36,6 +37,10 @@ from .prompts import judge_batch_messages, judge_messages
 
 class MissingAPIKey(RuntimeError):
     pass
+
+
+class CacheMiss(RuntimeError):
+    """A request was not in the cache while the client was in cache-only mode."""
 
 
 def load_dotenv(path: str | Path = REPO_ROOT / ".env") -> None:
@@ -119,6 +124,17 @@ class LLMClient:
         self._next_slot = 0.0
         self._pause_until = 0.0
         self._ok_since_slowdown = 0
+        self._cache_only = False
+
+    @contextmanager
+    def cache_only(self):
+        """Within this block a request missing from the cache raises CacheMiss instead of calling the API
+        (e.g. to replay judgments that must already be cached)."""
+        previous, self._cache_only = self._cache_only, True
+        try:
+            yield self
+        finally:
+            self._cache_only = previous
 
     def _throttle(self) -> None:
         with self._lock:
@@ -207,6 +223,8 @@ class LLMClient:
                                                 all_positions)
         record = self.cache.get(key)
         cached = record is not None
+        if not cached and self._cache_only:
+            raise CacheMiss(f"{self.model}: request not in the cache (cache-only mode)")
         if not cached:
             params = {k: v for k, v in req.items() if v is not None}
             if self.extra_body:

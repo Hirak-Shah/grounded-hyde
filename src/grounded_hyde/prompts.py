@@ -129,6 +129,32 @@ but does NOT answer it. For example, it can discuss a related but different ques
 Query: {}
 Passage:"""
 
+# Per task, the same wording as the HyDE prompt: (document type, what the query is called, what
+# "answering" it means). Tasks not listed use NEAR_MISS's generic wording.
+TASK_WORDING = {
+    "scifact": ("scientific paper passage", "claim", "support or refute the claim"),
+    "trec-covid": ("scientific paper passage", "question", "answer the question"),
+    "fiqa": ("financial article passage", "question", "answer the question"),
+    "nfcorpus": ("medical or nutrition article passage", "query", "address the query"),
+}
+DEFAULT_WORDING = ("passage", "query", "answer it")
+
+NEAR_MISS_TASK = """Please write a {doc} that is on the same topic as the {kind} and uses similar words, \
+but does NOT {answer}. For example, it can discuss a related but different question or finding.
+{Kind}: {query}
+Passage:"""
+
+
+def near_miss_messages(task: str, query: str) -> list[dict]:
+    """A near-miss (on-topic, non-answering) passage; the system message is HyDE's (passage text only)."""
+    if task in TASK_WORDING:
+        doc, kind, answer = TASK_WORDING[task]
+        prompt = NEAR_MISS_TASK.format(doc=doc, kind=kind, Kind=kind.capitalize(), answer=answer, query=query)
+    else:
+        prompt = NEAR_MISS.format(query)
+    return [{"role": "system", "content": HYDE_SYSTEM}, {"role": "user", "content": prompt}]
+
+
 # --- Role 4: grounded rewriter (add-on L4) --------------------------------------------
 
 REGENERATE = """Below are passages from the collection that were judged relevant to the query.
@@ -138,6 +164,40 @@ REGENERATE = """Below are passages from the collection that were judged relevant
 Using only facts consistent with these passages, write a passage that answers the query.
 Query: {query}
 Passage:"""
+
+# regenerate_messages builds on REGENERATE with the task wording, says that the judge can be wrong, and
+# asks for a passage in the model's own words: with REGENERATE's wording, Nemotron-3.5 Lightning returned
+# one of the evidence passages verbatim in 50 of 80 rewrites (10-query SciFact pilot).
+# The main L4 setting also gives the model its own earlier hypothetical document as a draft to rewrite.
+_EVIDENCE = """Below are passages from the collection that a relevance judge marked as relevant to the {kind}. \
+The judge makes mistakes: ignore any passage that is off-topic.
+
+{evidence}
+
+"""
+_OWN_WORDS = """Write it in your own words: do not copy sentences from the passages, and do not just repeat \
+one of them.
+{Kind}: {query}
+Passage:"""
+
+REGENERATE_DRAFT = _EVIDENCE + """Here is a draft {doc} that you wrote for the {kind} before seeing these passages:
+{draft}
+
+Rewrite the draft as a new {doc} that would {answer}. Keep what the passages support, correct or drop \
+what they contradict, and add the key facts they report. """ + _OWN_WORDS
+
+REGENERATE_FRESH = _EVIDENCE + """Using only facts consistent with these passages, write a {doc} that would \
+{answer}. """ + _OWN_WORDS
+
+
+def regenerate_messages(task: str, query: str, evidence: list[str], draft: str | None = None) -> list[dict]:
+    """Grounded regeneration: evidence passages (and optionally a draft to rewrite) -> one passage."""
+    listing = "\n\n".join(f"[{i}] {p}" for i, p in enumerate(evidence, start=1))
+    doc, kind, answer = TASK_WORDING.get(task, DEFAULT_WORDING)
+    template = REGENERATE_FRESH if draft is None else REGENERATE_DRAFT
+    prompt = template.format(evidence=listing, draft=draft, doc=doc, kind=kind, Kind=kind.capitalize(),
+                             answer=answer, query=query)
+    return [{"role": "system", "content": HYDE_SYSTEM}, {"role": "user", "content": prompt}]
 
 # --- Role 5: router signal (add-on L5) ------------------------------------------------
 
