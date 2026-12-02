@@ -24,7 +24,8 @@ its hypothetical document from judged evidence (L4), and supplies a **routing si
 | HyDE reproduction (`expansion/hyde.py`, `scripts/run_hyde.py`) | done | all four datasets, 3 seeds each (Nemotron-3.5 Lightning); SciFact 69.1 nDCG@10 = paper |
 | ReDE-RF / Grounded HyDE with an LLM judge, pointwise or batched (`scripts/run_grounded.py`, driven by `scripts/run_experiments.py`) | done | all four datasets (Lightning, batched); TREC-COVID with Ultra (pointwise); significance tests (`scripts/significance.py`) |
 | Interactive demo on SciFact (`app/demo.py`, Gradio) | done | cached test queries match the saved runs; offline with no API call |
-| L3–L5, router, LTR | to do | |
+| L5: LLM-aware, cost-aware router: QPP + TF-IDF + LLM-signal features, Naive Bayes / logistic regression / gradient boosting, budget curves (`selective/`, `scripts/run_router.py`) | done | all four datasets, leave-one-dataset-out; familiarity probe still missing for FiQA (rate limit) |
+| L3, L4, LTR | to do | |
 
 ## Setup
 
@@ -186,6 +187,11 @@ python scripts/validate_batch_judge.py --dataset scifact
 
 # Significance tests and HyDE seed spread for the final runs (writes results/significance.md)
 python scripts/significance.py
+
+# Add-on L5, the router: the familiarity probe (1 short API request per query, cached), then
+# features from the caches (no API calls) and the evaluation (writes results/router.*)
+python scripts/run_router.py --probe
+python scripts/run_router.py --refresh
 
 # Unit tests
 pytest -q
@@ -465,6 +471,118 @@ should depend on how good the query vector is; that is a natural ablation for th
 
 Full tables: `results/<dataset>.test.oracle_rocchio.csv`.
 
+### Add-on L5: when is the LLM worth calling? (cost-aware router)
+
+Grounded HyDE beats the hybrid ranking on SciFact, TREC-COVID and NFCorpus but only ties it on FiQA, and it
+costs two LLM requests per query. `scripts/run_router.py` asks, query by query, whether those requests are
+worth making. It chooses between three routes: **hybrid** (no LLM), **HyDE** (1 generation request) and
+**Grounded HyDE** (generation plus 1 batched judging request; the default γ = 0.15 orthogonal + HyDE run).
+Each query's label comes from the per-query nDCG@10 of the existing run files: the cheapest route within
+ε = 0.01 of the best. The router is a two-stage cascade:
+
+- **Stage A, before any generation.** It predicts P(Grounded HyDE beats hybrid by more than ε) and sends the
+  top-ranked share of queries to the LLM. Its features are:
+  - free query-performance predictors: query length; IDF max, mean, min and std; SCQ; ICTF;
+    BM25–Contriever top-10/100 overlap; and the score spread and NQC of both runs;
+  - the query's TF-IDF vector;
+  - a one-token **familiarity probe** (`prompts.FAMILIARITY`): the LLM rates its knowledge of the topic
+    from 0 to 3, and the feature is the expected rating from the digit log-probabilities.
+- **Stage B, after HyDE generation.** It predicts P(judging adds more than ε over HyDE alone) and skips the
+  judging request below 0.5. It uses the stage-A features plus the spread of the 8 hypothetical-document
+  embeddings and their top-10 overlap with the hybrid ranking.
+- **The judge's relevant rate** on the hybrid top-20 (APIBatchJudge replayed from the cache, cache hits only)
+  appears only in the ablation, because it is known only after paying for judging.
+
+Classifiers: Naive Bayes (Gaussian NB on the numeric features and multinomial NB on TF-IDF, combined into
+one model), logistic regression, and gradient boosting. Validation is **leave-one-dataset-out**, with the
+numeric features z-scored within each dataset (label-free). HyDE and judge signals are read from the cache,
+so the router made no new HyDE or judging calls. The probe adds 1 short request per query (about 61 tokens).
+
+**Pooled budget curve** (nDCG@10 × 100, all 1,321 queries). Each dataset sends the same share of its own
+queries, so scores from different leave-one-dataset-out models are never compared with each other.
+"Headroom captured" is (area − random) / (oracle − random) under the nDCG@10-vs-budget curve, and the
+p-value is a one-sided permutation test against 2,000 random orderings.
+
+| Router | 25% of queries to the LLM | 50% | 75% | Headroom captured | p vs random |
+|---|---|---|---|---|---|
+| Random router at equal budget (5–95% band) | 41.3 (40.9–41.6) | 41.6 (41.2–42.0) | 42.0 (41.6–42.3) | 0 | |
+| Stage A → Grounded HyDE, logistic regression | 41.2 | 41.4 | 41.7 | −0.03 | 0.77 |
+| Stage A → Grounded HyDE, gradient boosting | 41.4 | 41.9 | 41.8 | 0.01 | 0.42 |
+| Stage A → Grounded HyDE, Naive Bayes | 40.9 | 41.1 | 41.5 | −0.10 | 1.00 |
+| Cascade A + B (stage B may skip judging), logistic regression | 41.0 | 40.7 | 40.2 | −0.14 | 1.00 |
+| Oracle router (true per-query gains) | 46.3 | 46.5 | 46.5 | 1 | |
+
+Fixed points: hybrid only 40.9 (0 LLM tokens); always HyDE 37.1; always Grounded HyDE 42.3 (4,760 tokens and
+2.2 requests per query). The 3-route oracle reaches **50.0 while calling the LLM for only 36% of queries**.
+
+![L5 router budget curves](results/router.png)
+
+- **Accuracy / F1** (leave-one-dataset-out, threshold 0.5, pooled):
+  - stage A has AUC 0.45–0.50, accuracy 0.40–0.56 (the majority class alone gives 0.72) and F1 0.32–0.37;
+  - stage B has AUC 0.50–0.52;
+  - the final 3-route decision has macro-F1 0.27–0.36.
+- **At its default threshold,** the logistic cascade calls the LLM for 36% of queries and scores 40.9. That
+  ties the hybrid ranking (p = 0.88) while spending 1,425 tokens per query, and is 1.5 below always
+  Grounded HyDE (p < 0.001).
+- **Feature-set ablation** (logistic regression, mean over the four datasets; full table in `results/router.md`):
+
+| Features | Available after | AUC | Headroom captured |
+|---|---|---|---|
+| QPP, pre-retrieval | nothing (free) | 0.56 | 0.08 |
+| QPP, post-retrieval | BM25 + Contriever (free) | 0.49 | −0.05 |
+| Query TF-IDF | nothing (free) | 0.50 | −0.08 |
+| Familiarity probe | 1 short LLM request | 0.49 | −0.06 |
+| HyDE embedding spread | HyDE generation | 0.54 | 0.03 |
+| Judge relevant rate | judging | 0.49 | −0.09 |
+| Stage A (all pre-generation features) | 1 short LLM request | 0.55 | 0.02 |
+| All features | judging | 0.55 | 0.06 |
+| Stage A, in-domain (5-fold CV within each dataset) | 1 short LLM request | 0.59 | 0.07 |
+| Stage A, cost-sensitive (each query weighted by the nDCG@10 at stake) | 1 short LLM request | 0.53 | 0.07 |
+
+**What the router shows:**
+
+1. **The headroom is large, but these signals cannot find it.** An oracle could gain 9 points over the hybrid
+   ranking with a third of the LLM calls. Yet no classifier and no feature set beats a random router at equal
+   budget. Every per-dataset curve stays inside the random band: the best case, gradient boosting on
+   TREC-COVID, captures 17% of the headroom at p = 0.15.
+2. **Why:** on the three large datasets, no single feature correlates with the per-query gain beyond
+   |ρ| ≈ 0.15, and most features change sign from one dataset to another (last table in `results/router.md`).
+   Training on three datasets therefore teaches the wrong direction for the fourth. Even in-domain, AUC is
+   only 0.59.
+   - The only signal with the same sign on all four datasets is the judge's relevant rate (ρ from −0.01 to
+     −0.16; −0.02 to −0.29 for its top-5 rate): when the judge already finds many relevant documents, there is
+     less to gain. But it is known only after paying for judging.
+   - This fits the literature. Per-query prediction of expansion gain is notoriously weak (Amati et al.,
+     ECIR 2004; Cronen-Townsend et al., CIKM 2004), and whether LLM expansion helps depends mostly on the
+     retriever and dataset (Weller et al., EACL 2024).
+3. **The familiarity probe is flat.** Nemotron-3.5 Lightning answers "2" for almost every query (on the three
+   datasets probed so far, the mean expected rating is 1.97–2.17 and the std 0.11–0.17), so it adds nothing;
+   stage A without it does the same.
+4. **Skipping the judge is the wrong saving.** Stage B sends about a third of the LLM queries to HyDE alone,
+   which is far worse than the hybrid ranking on NFCorpus (25.6 vs 34.5) and FiQA (26.6 vs 29.3). So the
+   cascade falls below the random router once more than about 15% of queries go to the LLM, and with every
+   query sent it ends at 40.0: 2.3 below always Grounded HyDE and under the hybrid ranking. When the LLM
+   is called, it should also judge.
+5. **The useful decision is per collection, not per query.** Grounded HyDE wins clearly on TREC-COVID and
+   ties on FiQA, and HyDE alone should never be served on NFCorpus or FiQA. With four datasets that can be
+   stated but not learned.
+
+**Gap in these results:** the familiarity probe is still missing for all 648 FiQA queries and 19 of 323
+NFCorpus queries. The free API dropped to under 1 successful request per minute, and the probe was paused
+so the L3/L4 runs could use the quota. Missing values get the training median, so on FiQA the probe
+carries no information. Since it carries none on the three datasets where it is complete (point 3), the
+conclusions are unlikely to change. `run_router.py --probe` and then `--refresh` fill it in.
+
+Outputs:
+- `results/router.md`: every table, per dataset and pooled, for all three classifiers, plus ε sensitivity,
+  per-feature correlations and significance;
+- `results/router.png`;
+- `results/router.json`;
+- `results/router.curves.csv`: curves at every 1% of budget;
+- `results/router.queries.csv`: per query, every feature, the nDCG@10 of each route, and LLM tokens and
+  requests;
+- hypothetical-document embeddings, cached in `cache/router/`.
+
 ## Layout
 
 ```
@@ -483,8 +601,11 @@ src/grounded_hyde/
   feedback/judges.py        oracle judge (qrels + noise), text judge adapter, memoizing wrapper
   feedback/loop.py          judge -> (escape) -> update -> search
   expansion/hyde.py         HyDE
+  selective/features.py     L5 router features: QPP, first-stage agreement, familiarity probe, HyDE spread, judge replay
+  selective/classifier.py   L5 classifiers (Naive Bayes, logistic regression, gradient boosting), LODO and in-domain CV
+  selective/routing.py      L5 route labels, budget curves, random and oracle routers, permutation test
 scripts/                    run_baselines.py, oracle_rocchio.py, run_hyde.py, run_grounded.py, run_experiments.py,
-                            validate_batch_judge.py, significance.py, smoke_llm.py
+                            validate_batch_judge.py, significance.py, smoke_llm.py, run_router.py
 app/demo.py                 Gradio demo: every pipeline step and LLM role for one SciFact query
 docs/                       project proposal (original and revised); demo screenshot
 tests/                      unit tests
