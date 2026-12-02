@@ -308,11 +308,11 @@ the seed-0 HyDE documents.
 | HyDE, paper (InstructGPT 175B) | 69.1 | 59.3 | — | 27.3 | |
 | ReDE-RF update (positives, plain mean; our reimplementation) | 66.9 | 63.0 | 32.8 | 18.8 | 34.8 |
 | Rocchio γ = 0 + HyDE | 73.5 | 64.7 | 36.0 | 28.8 | |
-| **Grounded HyDE, default** (γ = 0.15 orthogonal + HyDE) | **73.8** | **66.2** | **36.1** | 29.0 | **42.3** |
+| **Grounded HyDE, default** (γ = 0.15 orthogonal + HyDE) | **73.8** | **66.1** | **36.1** | 29.0 | **42.3** |
 | Grounded HyDE, γ = 0.5 plain + HyDE | 74.0 | **68.5** | 36.3 | **30.2** | **43.1** |
 | Soft (probability-weighted), γ = 0.15 orthogonal + HyDE | 73.5 | 66.9 | 35.8 | 30.3 | |
-| Escape mode (3 rounds), γ = 0.15 orthogonal + HyDE | 73.5 | 66.2 | 36.1 | 29.0 | |
-| **With Nemotron-3 Ultra 550B** (pointwise judge): Grounded HyDE default / γ = 0.5 | | 70.7 / **73.8** | | | |
+| Escape mode (3 rounds), γ = 0.15 orthogonal + HyDE | 73.5 | 66.1 | 36.1 | 29.0 | |
+| **With Nemotron-3 Ultra 550B** (pointwise judge): Grounded HyDE default / γ = 0.5 | | 70.6 / **73.8** | | | |
 
 The default row was fixed in advance; the γ = 0.5 row is the best of the γ sweep on the test queries.
 
@@ -333,7 +333,7 @@ over all 34 comparisons.
 1. **HyDE reproduces with a free 30B model:** 69.1 on SciFact exactly as in the paper, and 26.7 vs 27.3 on
    FiQA. It is below the paper on TREC-COVID (56.0 vs 59.3, close to ReDE-RF's 56.9). On NFCorpus, HyDE is far
    below even Contriever (25.8 vs 31.7).
-2. **Grounding HyDE in judged real documents fixes it.** Over HyDE alone (seed 0): +4.8 (SciFact), +9.7
+2. **Grounding HyDE in judged real documents fixes it.** Over HyDE alone (seed 0): +4.7 (SciFact), +9.7
    (TREC-COVID), +10.5 (NFCorpus) and +2.5 (FiQA) with the default.
 3. **Negatives help where there are many relevant documents per query, as the oracle study predicted.**
    γ = 0 → 0.5 adds +3.8 on TREC-COVID (+4.6 with the Ultra judge) and only +0.4 to +1.4 elsewhere.
@@ -370,7 +370,7 @@ at threshold 0.2, Ultra pointwise at 0.5, so judging mode is confounded with siz
 | HyDE alone | 56.4 | 49.6 |
 | ReDE-RF update | 63.0 | 67.9 |
 | Rocchio γ = 0 + HyDE | 64.7 | 69.2 |
-| **Grounded HyDE, default** | 66.2 | **70.7** |
+| **Grounded HyDE, default** | 66.1 | **70.6** |
 | Grounded HyDE, γ = 0.5 plain + HyDE | 68.5 | **73.8** |
 | Judge vs qrels: precision / recall / κ | 0.72 / 0.79 / 0.42 | 0.84 / 0.84 / **0.65** |
 
@@ -666,7 +666,7 @@ Fixed points: hybrid only 40.9 (0 LLM tokens); always HyDE 37.1; always Grounded
    datasets probed so far, the mean expected rating is 1.97–2.17 and the std 0.11–0.17), so it adds nothing;
    stage A without it does the same.
 4. **Skipping the judge is the wrong saving.** Stage B sends about a third of the LLM queries to HyDE alone,
-   which is far worse than the hybrid ranking on NFCorpus (25.6 vs 34.5) and FiQA (26.6 vs 29.3). So the
+   which is far worse than the hybrid ranking on NFCorpus (25.6 vs 34.5) and FiQA (26.5 vs 29.3). So the
    cascade falls below the random router once more than about 15% of queries go to the LLM, and with every
    query sent it ends at 40.0: 2.3 below always Grounded HyDE and under the hybrid ranking. When the LLM
    is called, it should also judge.
