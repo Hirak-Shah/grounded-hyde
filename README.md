@@ -25,7 +25,8 @@ its hypothetical document from judged evidence (L4), and supplies a **routing si
 | ReDE-RF / Grounded HyDE with an LLM judge, pointwise or batched (`scripts/run_grounded.py`, driven by `scripts/run_experiments.py`) | done | all four datasets (Lightning, batched); TREC-COVID with Ultra (pointwise); significance tests (`scripts/significance.py`) |
 | Interactive demo on SciFact (`app/demo.py`, Gradio) | done | cached test queries match the saved runs; offline with no API call |
 | L5: LLM-aware, cost-aware router: QPP + TF-IDF + LLM-signal features, Naive Bayes / logistic regression / gradient boosting, budget curves (`selective/`, `scripts/run_router.py`) | done | all four datasets, leave-one-dataset-out; familiarity probe still missing for FiQA (rate limit) |
-| L3, L4, LTR | to do | |
+| Add-ons L3, LLM-imagined near-miss negatives, and L4, grounded regeneration (`expansion/near_miss.py`, `expansion/regenerate.py`, `scripts/run_llm_addons.py`) | done | SciFact, TREC-COVID (Nemotron-3.5 Lightning); significance vs the default; unit tests with mocked LLM responses |
+| LTR | to do | |
 
 ## Setup
 
@@ -187,6 +188,12 @@ python scripts/validate_batch_judge.py --dataset scifact
 
 # Significance tests and HyDE seed spread for the final runs (writes results/significance.md)
 python scripts/significance.py
+
+# Add-ons L3 (imagined near-miss negatives) and L4 (grounded regeneration); needs run_grounded first.
+# Judgments are replayed from the cache; new requests: 1 near-miss + 1 rewrite per query
+python scripts/run_llm_addons.py --dataset scifact --limit 10
+python scripts/run_llm_addons.py --dataset scifact --rpm 5 --workers 2   # gentle when the API throttles
+python scripts/run_llm_addons.py --summary      # all datasets: results/llm_addons.md
 
 # Add-on L5, the router: the familiarity probe (1 short API request per query, cached), then
 # features from the caches (no API calls) and the evaluation (writes results/router.*)
@@ -471,6 +478,106 @@ should depend on how good the query vector is; that is a natural ablation for th
 
 Full tables: `results/<dataset>.test.oracle_rocchio.csv`.
 
+### Add-ons L3 and L4: imagined near-miss negatives and grounded regeneration
+
+`scripts/run_llm_addons.py` adds two more LLM roles to the default Grounded HyDE run. That run uses Nemotron-3.5
+Lightning, batched judging at threshold 0.2 on the hybrid top-20, and Rocchio with α = 1, β = 0.75, γ = 0.15
+orthogonal and the HyDE documents as δ = 0.5. The judgments are replayed from the cache, so every row below
+uses the same judged documents. The script makes no new judging requests.
+
+- **L3, imagined near-miss negatives** (`expansion/near_miss.py`, `prompts.near_miss_messages`).
+  - One request per query returns 4 passages on the query's topic that do not answer it.
+  - Their embeddings are the γ term, used in one of three ways (`FeedbackParams.neg_source`):
+    - with no judge at all, by pushing the HyDE vector away from them (2 requests per query in total);
+    - in the feedback loop, in place of the judged non-relevant corpus documents;
+    - next to the corpus documents, with half the weight per source.
+- **L4, grounded regeneration** (`expansion/regenerate.py`, `prompts.regenerate_messages`).
+  - The LLM gets the judged-relevant documents (up to 5 in rank order, 150 words each) and its own first
+    hypothetical document as a draft. It returns 8 rewrites in one request.
+  - Queries with no judged-relevant document keep their HyDE documents, and no request is made for them.
+  - **Text-space grounding:** the mean embedding of the rewrites replaces the HyDE vector, with no Rocchio.
+  - **Text plus embedding space:** Rocchio, with the rewrites as the δ documents.
+
+**The scaffold's L4 prompt made the model copy.** With the wording of `prompts.REGENERATE`, 50 of 80 rewrites in
+a 10-query SciFact pilot repeated an evidence passage word for word. The final prompt says that the judge makes
+mistakes and asks for the model's own words. Now 10.5% (SciFact) and 1.3% (TREC-COVID) of rewrites still start
+with 12 words copied from a passage. The prompt was chosen on this copy rate alone, not on nDCG.
+
+nDCG@10 × 100 on the test sets: SciFact 300 queries, TREC-COVID 50, pooled 350. "Requests / query" counts every LLM
+request behind a row: HyDE, judge, near-miss and rewrite. ↓ marks a significant loss against the default:
+both the paired t-test and the Wilcoxon test, Holm-corrected over all 45 tests in `results/llm_addons.md`.
+\* p < 0.05; \*\* p < 0.01. **No row is significantly better than the default.**
+
+| Configuration | Requests / query | SciFact | TREC-COVID | Pooled |
+|---|---|---|---|---|
+| Hybrid BM25 + Contriever (the judged list) | 0 | 70.1 | 58.1 | 68.4 |
+| HyDE | 1 | 69.1 | 56.4 | 67.3 |
+| **Grounded HyDE default** (corpus negatives, γ = 0.15 orthogonal) | 2 | 73.8 | 66.1 | 72.7 |
+| Grounded HyDE, γ = 0 (no negatives) | 2 | 73.5 | 64.7 | 72.2 |
+| Grounded HyDE, corpus negatives, γ = 0.5 plain | 2 | 74.0 | 68.5 | 73.2 |
+| L3: HyDE pushed from imagined negatives, no judge, γ = 0.15 orth. | 2 | 69.3 ↓** | 55.5 | 67.3 ↓** |
+| L3: same, γ = 0.5 plain | 2 | 65.8 ↓** | 50.1 ↓** | 63.5 ↓** |
+| L3: Grounded HyDE, imagined instead of corpus negatives, γ = 0.15 orth. / 0.5 plain | 3 | 72.8 / 72.0 | 63.9 / 58.4 ↓** | 71.5 ↓* / 70.1 ↓** |
+| L3: Grounded HyDE, corpus + imagined negatives, γ = 0.15 orth. / 0.5 plain | 3 | 73.3 / 73.4 | 65.3 / 63.1 | 72.1 / 71.9 |
+| L4: text space only (HyDE vector from the rewrites) | 3 | 74.6 | 63.0 | 72.9 |
+| L4: text + embedding space, γ = 0 | 3 | 74.3 | 65.5 | 73.1 |
+| L4: text + embedding space, γ = 0.15 orthogonal | 3 | 74.5 | 66.4 | 73.4 |
+| L4: text + embedding space, γ = 0.5 plain | 3 | 74.4 | **68.9** | **73.6** |
+| L3 + L4: rewrites as δ, corpus + imagined negatives, γ = 0.15 orth. | 4 | 74.3 | 65.6 | 73.1 |
+
+The L4 rows on SciFact cost 2.99 requests per query, because 2 of the 300 queries have no judged-relevant document.
+
+**The cost of each LLM stage** (per query):
+
+| Stage | Requests | Prompt tokens | Completion tokens | Run time on the throttled API |
+|---|---|---|---|---|
+| Judge the hybrid top-20 (replayed) | 1 | 2,210–3,060 | 40 | none: no new requests |
+| L3: 4 near-miss passages | 1 | about 100 | 520–540 | SciFact 101 min for 286 new requests; TREC-COVID 15 min for 50 |
+| L4: 8 rewrites | 1 | 950–1,220 | 1,370–1,480 | SciFact 89 min for 288 new requests; TREC-COVID 16 min for 50 |
+
+During these runs the API was heavily throttled: several clients shared one key, and it answered HTTP 429 at
+once, with no Retry-After header. At `--rpm 5 --workers 2` it made about 3 requests a minute, so the SciFact run
+took 3.4 hours.
+
+What this says:
+
+1. **Negatives must come from the collection.**
+   - **In the feedback loop.** Imagined near-misses never beat the judged corpus negatives. At the same γ, using
+     them instead costs 1.0–1.9 on SciFact and 2.2–10.0 on TREC-COVID, and both pooled losses against the
+     default are significant. Mixing both sources scores in between.
+   - **Without a judge.** Pushing HyDE away from them gives nothing at γ = 0.15 (+0.2 on SciFact, −0.9 on
+     TREC-COVID). At γ = 0.5 it hurts: −3.7 against HyDE, pooled, p < 0.05. So L3 cannot replace negative
+     feedback without a judge.
+   - **Why, on TREC-COVID.** The imagined passages sit closer to the relevant documents (cosine 0.67) than to
+     the query (0.46). The model's "related but different question" still states what the relevant documents
+     state, so pushing away from it pushes away from relevance.
+   - **On SciFact,** they sit nearer the query (0.62) than the relevant documents (0.55) and still lose.
+   - **The corpus negatives help even when they are mislabelled:** on TREC-COVID, 29% of them are relevant by
+     the qrels (0.7% on SciFact).
+2. **Grounding in text space alone recovers most of the gain.**
+   - Rewriting the hypothetical documents from the judged evidence and averaging their embeddings, with no
+     Rocchio step, beats HyDE by +5.5 on SciFact (p < 0.01) and +6.6 on TREC-COVID (n.s., 50 queries).
+     Pooled, it is +5.7 (p < 0.01).
+   - **On SciFact** it matches the default Grounded HyDE (74.6 vs 73.8). The rewrites move the HyDE vector
+     toward the relevant documents (cosine 0.61 → 0.70).
+   - **On TREC-COVID** they do not (0.77 → 0.75), and text space alone stays 3.1 below the default. There the
+     embedding-space update, which also uses the judged documents' own vectors, is what adds the gain.
+3. **Grounding in both spaces gives the best rows, but not a significant gain.**
+   - **Text + embedding space with γ = 0.5 plain** is the best overall: 73.6 pooled, +0.85 over the default
+     (n.s.), for one more request per query. On TREC-COVID it reaches 68.9.
+   - **The same γ without the rewrites** already scores 73.2. So the L4 rewrites themselves add about +0.4.
+   - **Adding the imagined negatives on top** (L3 + L4) does not help.
+
+**Limitations.**
+- Only SciFact and TREC-COVID were run: NFCorpus and FiQA were left out because of the rate limit.
+- Each configuration uses one generation seed.
+- The γ values were not tuned. They are the default and the γ that worked best with the perfect judge (L1).
+- L4 without the draft (`--drafts none`) was not run.
+
+Full tables are in `results/llm_addons.md`: pooled results, all 45 tests, requests per stage and diagnostics.
+The per-dataset files `results/<dataset>.test.addons.nemotron-3.5-lightning-30b-a3b.{md,json}` add R@100 and
+per-query nDCG@10.
+
 ### Add-on L5: when is the LLM worth calling? (cost-aware router)
 
 Grounded HyDE beats the hybrid ranking on SciFact, TREC-COVID and NFCorpus but only ties it on FiQA, and it
@@ -601,11 +708,14 @@ src/grounded_hyde/
   feedback/judges.py        oracle judge (qrels + noise), text judge adapter, memoizing wrapper
   feedback/loop.py          judge -> (escape) -> update -> search
   expansion/hyde.py         HyDE
+  expansion/near_miss.py    L3: near-miss passages; judge-free push away from them
+  expansion/regenerate.py   L4: evidence selection and grounded rewrites
   selective/features.py     L5 router features: QPP, first-stage agreement, familiarity probe, HyDE spread, judge replay
   selective/classifier.py   L5 classifiers (Naive Bayes, logistic regression, gradient boosting), LODO and in-domain CV
   selective/routing.py      L5 route labels, budget curves, random and oracle routers, permutation test
 scripts/                    run_baselines.py, oracle_rocchio.py, run_hyde.py, run_grounded.py, run_experiments.py,
-                            validate_batch_judge.py, significance.py, smoke_llm.py, run_router.py
+                            validate_batch_judge.py, significance.py, smoke_llm.py, run_router.py,
+                            run_llm_addons.py
 app/demo.py                 Gradio demo: every pipeline step and LLM role for one SciFact query
 docs/                       project proposal (original and revised); demo screenshot
 tests/                      unit tests
