@@ -15,4 +15,5 @@ lightgbm
 pyyaml
 pandas
 tqdm
+gradio>=6           # app/demo.py
 pytest

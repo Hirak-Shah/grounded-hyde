@@ -23,7 +23,8 @@ its hypothetical document from judged evidence (L4), and supplies a **routing si
 | LLM API client (provider presets, key from env/.env, cache, per-model rate limits with adaptive 429 handling, n samples per request, cost), API and HF judges (`llm.py`) | done | unit tests; live on the NVIDIA API (Nemotron-3.5 Lightning, Nemotron-3 Ultra) |
 | HyDE reproduction (`expansion/hyde.py`, `scripts/run_hyde.py`) | done | all four datasets, 3 seeds each (Nemotron-3.5 Lightning); SciFact 69.1 nDCG@10 = paper |
 | ReDE-RF / Grounded HyDE with an LLM judge, pointwise or batched (`scripts/run_grounded.py`, driven by `scripts/run_experiments.py`) | done | all four datasets (Lightning, batched); TREC-COVID with Ultra (pointwise); significance tests (`scripts/significance.py`) |
-| L3–L5, router, LTR, demo | to do | |
+| Interactive demo on SciFact (`app/demo.py`, Gradio) | done | cached test queries match the saved runs; offline with no API call |
+| L3–L5, router, LTR | to do | |
 
 ## Setup
 
@@ -218,6 +219,36 @@ equals the hard one; the output says so. It writes, with `<judge>` =
 Use `--limit N` for a quick check on the first N queries, and `--judge-backend` / `--provider` /
 `--judge-model` to override the config. Without the provider's API key the script stops before any
 work and suggests `--judge-backend hf`.
+
+## Demo
+
+An interactive page over SciFact (proposal C6) that runs the whole pipeline for one query and shows each
+LLM role:
+
+1. BM25, Contriever and hybrid (RRF) results;
+2. the LLM as **writer**: the 8 HyDE passages;
+3. the LLM as **judge**: P(relevant) for each of the hybrid top-20, against the qrels for a test query
+   (agrees / false positive / missed);
+4. the Grounded HyDE ranking next to hybrid, HyDE and ReDE-RF, with nDCG@10 and R@100 for a test query;
+5. LLM requests and tokens per role, and whether they came from the cache.
+
+```bash
+python app/demo.py              # then open http://127.0.0.1:7860 (loading takes about 30 s)
+python app/demo.py --offline    # never call the API
+```
+
+![The demo on SciFact test query 957](docs/demo.png)
+
+- **Test queries run offline.** The LLM answers for all 300 SciFact test queries are in `cache/llm` from the
+  experiments, so they make no API call (about 3 s per query on the laptop CPU). For them, the first stage
+  is read from `runs/scifact/{bm25,contriever,hybrid}.test.run`, the rankings the experiments judged. Every
+  ranking then matches the saved runs (checked on 30 queries). `http://127.0.0.1:7860/?q=957` opens the
+  page with test query 957 already run.
+- **A typed query** is computed live (BM25, Contriever with the prebuilt vectors, RRF). It sends 2 requests
+  to the configured API (1 for the 8 passages, 1 for the batched judgments). It has no qrels, so no nDCG.
+  While a request waits on the rate limit (or after an HTTP 429), the status line says so and counts down.
+- The settings are those of the results below: Nemotron-3.5 Lightning, batched judging at threshold 0.2,
+  and Grounded HyDE = γ 0.15 orthogonal + HyDE (δ 0.5). The add-on roles (L3–L5) are not in the demo yet.
 
 ## Results so far
 
@@ -454,7 +485,8 @@ src/grounded_hyde/
   expansion/hyde.py         HyDE
 scripts/                    run_baselines.py, oracle_rocchio.py, run_hyde.py, run_grounded.py, run_experiments.py,
                             validate_batch_judge.py, significance.py, smoke_llm.py
-docs/                       project proposal (original and revised)
+app/demo.py                 Gradio demo: every pipeline step and LLM role for one SciFact query
+docs/                       project proposal (original and revised); demo screenshot
 tests/                      unit tests
 ```
 
