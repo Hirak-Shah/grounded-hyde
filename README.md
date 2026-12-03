@@ -651,7 +651,7 @@ Fixed points: hybrid only 40.9 (0 LLM tokens); always HyDE 37.1; always Grounded
 1. **The headroom is large, but these signals cannot find it.** An oracle could gain 9 points over the hybrid
    ranking with a third of the LLM calls. Yet no classifier and no feature set beats a random router at equal
    budget on any dataset (smallest p = 0.16). Only 2 of 105 points at the 25/50/75% budgets sit just above
-   the random 5–95% band, by at most 0.15 points. The best case, gradient boosting on TREC-COVID, captures
+   the random 5–95% band, by less than 0.2 points. The best case, gradient boosting on TREC-COVID, captures
    16% of the headroom at p = 0.17.
 2. **Why:** on the three large datasets, no single feature correlates with the per-query gain beyond
    |ρ| ≈ 0.15, and most features change sign from one dataset to another (last table in `results/router.md`).
