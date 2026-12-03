@@ -24,7 +24,7 @@ its hypothetical document from judged evidence (L4), and supplies a **routing si
 | HyDE reproduction (`expansion/hyde.py`, `scripts/run_hyde.py`) | done | all four datasets, 3 seeds each (Nemotron-3.5 Lightning); SciFact 69.1 nDCG@10 = paper |
 | ReDE-RF / Grounded HyDE with an LLM judge, pointwise or batched (`scripts/run_grounded.py`, driven by `scripts/run_experiments.py`) | done | all four datasets (Lightning, batched); TREC-COVID with Ultra (pointwise); significance tests (`scripts/significance.py`) |
 | Interactive demo on SciFact (`app/demo.py`, Gradio) | done | cached test queries match the saved runs; offline with no API call |
-| L5: LLM-aware, cost-aware router: QPP + TF-IDF + LLM-signal features, Naive Bayes / logistic regression / gradient boosting, budget curves (`selective/`, `scripts/run_router.py`) | done | all four datasets, leave-one-dataset-out; familiarity probe still missing for FiQA (rate limit) |
+| L5: LLM-aware, cost-aware router: QPP + TF-IDF + LLM-signal features, Naive Bayes / logistic regression / gradient boosting, budget curves (`selective/`, `scripts/run_router.py`) | done | all four datasets, leave-one-dataset-out |
 | Add-ons L3, LLM-imagined near-miss negatives, and L4, grounded regeneration (`expansion/near_miss.py`, `expansion/regenerate.py`, `scripts/run_llm_addons.py`) | done | SciFact, TREC-COVID (Nemotron-3.5 Lightning); significance vs the default; unit tests with mocked LLM responses |
 | LTR | to do | |
 
@@ -603,7 +603,7 @@ Each query's label comes from the per-query nDCG@10 of the existing run files: t
 Classifiers: Naive Bayes (Gaussian NB on the numeric features and multinomial NB on TF-IDF, combined into
 one model), logistic regression, and gradient boosting. Validation is **leave-one-dataset-out**, with the
 numeric features z-scored within each dataset (label-free). HyDE and judge signals are read from the cache,
-so the router made no new HyDE or judging calls. The probe adds 1 short request per query (about 61 tokens).
+so the router made no new HyDE or judging calls. The probe adds 1 short request per query (about 62 tokens).
 
 **Pooled budget curve** (nDCG@10 × 100, all 1,321 queries). Each dataset sends the same share of its own
 queries, so scores from different leave-one-dataset-out models are never compared with each other.
@@ -613,10 +613,10 @@ p-value is a one-sided permutation test against 2,000 random orderings.
 | Router | 25% of queries to the LLM | 50% | 75% | Headroom captured | p vs random |
 |---|---|---|---|---|---|
 | Random router at equal budget (5–95% band) | 41.3 (40.9–41.6) | 41.6 (41.2–42.0) | 42.0 (41.6–42.3) | 0 | |
-| Stage A → Grounded HyDE, logistic regression | 41.2 | 41.4 | 41.7 | −0.03 | 0.77 |
-| Stage A → Grounded HyDE, gradient boosting | 41.4 | 41.9 | 41.8 | 0.01 | 0.42 |
-| Stage A → Grounded HyDE, Naive Bayes | 40.9 | 41.1 | 41.5 | −0.10 | 1.00 |
-| Cascade A + B (stage B may skip judging), logistic regression | 41.0 | 40.7 | 40.2 | −0.14 | 1.00 |
+| Stage A → Grounded HyDE, logistic regression | 41.4 | 41.4 | 41.8 | −0.02 | 0.70 |
+| Stage A → Grounded HyDE, gradient boosting | 41.5 | 42.0 | 41.8 | 0.03 | 0.21 |
+| Stage A → Grounded HyDE, Naive Bayes | 40.8 | 41.1 | 41.5 | −0.09 | 0.99 |
+| Cascade A + B (stage B may skip judging), logistic regression | 41.0 | 40.6 | 40.3 | −0.15 | 1.00 |
 | Oracle router (true per-query gains) | 46.3 | 46.5 | 46.5 | 1 | |
 
 Fixed points: hybrid only 40.9 (0 LLM tokens); always HyDE 37.1; always Grounded HyDE 42.3 (4,760 tokens and
@@ -625,11 +625,11 @@ Fixed points: hybrid only 40.9 (0 LLM tokens); always HyDE 37.1; always Grounded
 ![L5 router budget curves](results/router.png)
 
 - **Accuracy / F1** (leave-one-dataset-out, threshold 0.5, pooled):
-  - stage A has AUC 0.45–0.50, accuracy 0.40–0.56 (the majority class alone gives 0.72) and F1 0.32–0.37;
-  - stage B has AUC 0.50–0.52;
-  - the final 3-route decision has macro-F1 0.27–0.36.
-- **At its default threshold,** the logistic cascade calls the LLM for 36% of queries and scores 40.9. That
-  ties the hybrid ranking (p = 0.88) while spending 1,425 tokens per query, and is 1.5 below always
+  - stage A has AUC 0.46–0.52, accuracy 0.42–0.57 (the majority class alone gives 0.72) and F1 0.32–0.37;
+  - stage B has AUC 0.49–0.52;
+  - the final 3-route decision has macro-F1 0.28–0.36.
+- **At its default threshold,** the logistic cascade calls the LLM for 35% of queries and scores 40.9. That
+  ties the hybrid ranking (p = 0.96) while spending 1,399 tokens per query, and is 1.4 below always
   Grounded HyDE (p < 0.001).
 - **Feature-set ablation** (logistic regression, mean over the four datasets; full table in `results/router.md`):
 
@@ -638,20 +638,20 @@ Fixed points: hybrid only 40.9 (0 LLM tokens); always HyDE 37.1; always Grounded
 | QPP, pre-retrieval | nothing (free) | 0.56 | 0.08 |
 | QPP, post-retrieval | BM25 + Contriever (free) | 0.49 | −0.05 |
 | Query TF-IDF | nothing (free) | 0.50 | −0.08 |
-| Familiarity probe | 1 short LLM request | 0.49 | −0.06 |
+| Familiarity probe | 1 short LLM request | 0.52 | −0.04 |
 | HyDE embedding spread | HyDE generation | 0.54 | 0.03 |
 | Judge relevant rate | judging | 0.49 | −0.09 |
-| Stage A (all pre-generation features) | 1 short LLM request | 0.55 | 0.02 |
-| All features | judging | 0.55 | 0.06 |
-| Stage A, in-domain (5-fold CV within each dataset) | 1 short LLM request | 0.59 | 0.07 |
-| Stage A, cost-sensitive (each query weighted by the nDCG@10 at stake) | 1 short LLM request | 0.53 | 0.07 |
+| Stage A (all pre-generation features) | 1 short LLM request | 0.56 | 0.02 |
+| All features | judging | 0.55 | 0.07 |
+| Stage A, in-domain (5-fold CV within each dataset) | 1 short LLM request | 0.59 | 0.08 |
+| Stage A, cost-sensitive (each query weighted by the nDCG@10 at stake) | 1 short LLM request | 0.53 | 0.06 |
 
 **What the router shows:**
 
 1. **The headroom is large, but these signals cannot find it.** An oracle could gain 9 points over the hybrid
    ranking with a third of the LLM calls. Yet no classifier and no feature set beats a random router at equal
    budget. Every per-dataset curve stays inside the random band: the best case, gradient boosting on
-   TREC-COVID, captures 17% of the headroom at p = 0.15.
+   TREC-COVID, captures 16% of the headroom at p = 0.17.
 2. **Why:** on the three large datasets, no single feature correlates with the per-query gain beyond
    |ρ| ≈ 0.15, and most features change sign from one dataset to another (last table in `results/router.md`).
    Training on three datasets therefore teaches the wrong direction for the fourth. Even in-domain, AUC is
@@ -662,23 +662,23 @@ Fixed points: hybrid only 40.9 (0 LLM tokens); always HyDE 37.1; always Grounded
    - This fits the literature. Per-query prediction of expansion gain is notoriously weak (Amati et al.,
      ECIR 2004; Cronen-Townsend et al., CIKM 2004), and whether LLM expansion helps depends mostly on the
      retriever and dataset (Weller et al., EACL 2024).
-3. **The familiarity probe is flat.** Nemotron-3.5 Lightning answers "2" for almost every query (on the three
-   datasets probed so far, the mean expected rating is 1.97–2.17 and the std 0.11–0.17), so it adds nothing;
-   stage A without it does the same.
-4. **Skipping the judge is the wrong saving.** Stage B sends about a third of the LLM queries to HyDE alone,
+3. **The familiarity probe is flat.** Nemotron-3.5 Lightning answers "2" for almost every query: on each of
+   the four datasets the mean expected rating is 1.97–2.17 and the std 0.11–0.17. Its correlation with the
+   gain is weak and changes sign (−0.08 on TREC-COVID, +0.08 on FiQA), so it adds nothing; stage A without
+   it does the same (−0.02 headroom captured with or without it).
+4. **Skipping the judge is the wrong saving.** Stage B sends about 40% of the LLM queries to HyDE alone,
    which is far worse than the hybrid ranking on NFCorpus (25.6 vs 34.5) and FiQA (26.5 vs 29.3). So the
-   cascade falls below the random router once more than about 15% of queries go to the LLM, and with every
-   query sent it ends at 40.0: 2.3 below always Grounded HyDE and under the hybrid ranking. When the LLM
-   is called, it should also judge.
+   cascade falls below the random router once more than about 10–15% of queries go to the LLM, and with
+   every query sent it ends at 39.8: 2.6 below always Grounded HyDE and under the hybrid ranking. When the
+   LLM is called, it should also judge.
 5. **The useful decision is per collection, not per query.** Grounded HyDE wins clearly on TREC-COVID and
    ties on FiQA, and HyDE alone should never be served on NFCorpus or FiQA. With four datasets that can be
    stated but not learned.
 
-**Gap in these results:** the familiarity probe is still missing for all 648 FiQA queries and 19 of 323
-NFCorpus queries. The free API dropped to under 1 successful request per minute, and the probe was paused
-so the L3/L4 runs could use the quota. Missing values get the training median, so on FiQA the probe
-carries no information. Since it carries none on the three datasets where it is complete (point 3), the
-conclusions are unlikely to change. `run_router.py --probe` and then `--refresh` fill it in.
+**Probe coverage:** the familiarity probe covers all 1,321 queries. The FiQA queries and the last 19 NFCorpus
+queries were probed after the L3/L4 runs had finished with the shared free-tier quota: 667 requests at
+about 3.5 per minute, with 44 rate-limit retries. An earlier version of these results imputed them with the
+training median. Filling them in moved pooled headroom captured by at most 0.02, and no conclusion changed.
 
 Outputs:
 - `results/router.md`: every table, per dataset and pooled, for all three classifiers, plus ε sensitivity,
